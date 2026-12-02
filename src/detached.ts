@@ -163,6 +163,14 @@ export function createDetachedScopeStream<T>(
   function close(): Promise<void> {
     // Publish the shared cleanup promise before notifying application code.
     closing ??= Promise.resolve().then(async () => {
+      // Custom iterators need not serialize their operations, so a read can
+      // still use the scopes after another read or return() has ended the
+      // source. Its non-cancellation failures remain observable through its own
+      // call. A retiring scope still serves active children, which a pending
+      // read may be using.
+      if (innermost.state === "active" || innermost.state === "retiring") {
+        await Promise.allSettled(pending)
+      }
       const errors: unknown[] = []
       await closeTemporaryScopes(outermost, innermost, errors)
       throwCollected(errors, failureMessage)
@@ -231,16 +239,13 @@ export function createDetachedScopeStream<T>(
     // Assign before aborting: abort listeners can call return() recursively.
     finishing = Promise.resolve().then(async () => {
       const errors: unknown[] = []
-      // A force-closed scope cannot run the source's cleanup any more.
+      // Calling source.return() requires entering the scope, which only an active scope allows.
       if (innermost.state === "active") {
         try {
           await innermost.run(() => source.return?.())
         } catch (error) {
           if (!isCancellation(error)) errors.push(error)
         }
-        // Custom iterators need not serialize return() behind pending reads.
-        // Their non-cancellation failures remain observable through the corresponding calls.
-        await Promise.allSettled(pending)
       }
       return release(errors)
     })

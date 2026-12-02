@@ -613,6 +613,64 @@ describe("detached stream", () => {
     await runtime.dispose()
   })
 
+  it.each(["finishes", "fails"])(
+    "keeps the scopes for a concurrent read when the source %s",
+    async ending => {
+      const runtime = createRuntime()
+      let disposed = 0
+      const useConnection = runtime.defineDependency<object>({
+        dispose: () => {
+          disposed += 1
+        },
+      })
+      const failure = new Error("source failed")
+      let unblockRead!: () => void
+      const readGate = new Promise<void>(resolve => {
+        unblockRead = resolve
+      })
+      let reads = 0
+
+      const stream = await runtime.withOverrides(
+        provideFactory(useConnection, () => ({})),
+        () =>
+          runtime.createDetachedStream(() => {
+            const connection = useConnection()
+            return {
+              [Symbol.asyncIterator]: () => ({
+                next: async (): Promise<IteratorResult<string>> => {
+                  reads += 1
+                  if (reads === 2) {
+                    if (ending === "fails") throw failure
+                    return { done: true, value: undefined }
+                  }
+                  await readGate
+                  expect(useConnection()).toBe(connection)
+                  expect(disposed).toBe(0)
+                  return { done: false, value: "last value" }
+                },
+              }),
+            }
+          }),
+      )
+      const reader = stream[Symbol.asyncIterator]()
+      const pendingRead = reader.next()
+      const endingRead = reader.next()
+      await delay(ASYNC_CONTEXT_DELAY_MS)
+
+      expect(disposed).toBe(0)
+      unblockRead()
+      expect(await pendingRead).toEqual({ done: false, value: "last value" })
+      if (ending === "fails") {
+        await expect(endingRead).rejects.toBe(failure)
+      } else {
+        expect(await endingRead).toEqual({ done: true, value: undefined })
+      }
+      expect(disposed).toBe(1)
+      expect(await reader.next()).toEqual({ done: true, value: undefined })
+      await runtime.dispose()
+    },
+  )
+
   it("forwards throw() into the source context", async () => {
     const runtime = createRuntime()
     const useLocale = runtime.defineDependency<string>({ name: "locale" })
@@ -985,6 +1043,59 @@ describe("detached stream cancellation", () => {
     await stream[Symbol.asyncDispose]()
     expect(reads).toBe(1)
     expect(returns).toBe(1)
+    expect(disposed).toBe(1)
+    await runtime.dispose()
+  })
+
+  it("waits for a pending read after the source retires its scope in return()", async () => {
+    const runtime = createRuntime()
+    let disposed = 0
+    const useConnection = runtime.defineDependency<object>({
+      dispose: () => {
+        disposed += 1
+      },
+    })
+    let unblockRead!: () => void
+    const readGate = new Promise<void>(resolve => {
+      unblockRead = resolve
+    })
+    let notifyReading!: () => void
+    const reading = new Promise<void>(resolve => {
+      notifyReading = resolve
+    })
+    const stream = await runtime.withOverrides(
+      provideFactory(useConnection, () => ({})),
+      () =>
+        runtime.createDetachedStream(scope => {
+          const connection = useConnection()
+          return {
+            [Symbol.asyncIterator]: () => ({
+              next: () =>
+                runtime.withOverrides([], async () => {
+                  notifyReading()
+                  await readGate
+                  expect(useConnection()).toBe(connection)
+                  expect(disposed).toBe(0)
+                  return { done: false as const, value: "last value" }
+                }),
+              return: async () => {
+                void scope.retire()
+                return { done: true as const, value: undefined }
+              },
+            }),
+          }
+        }),
+    )
+    const reader = stream[Symbol.asyncIterator]()
+    const pendingRead = reader.next()
+    await reading
+    const closing = reader.return?.()
+    await delay(ASYNC_CONTEXT_DELAY_MS)
+
+    expect(disposed).toBe(0)
+    unblockRead()
+    expect(await pendingRead).toEqual({ done: false, value: "last value" })
+    expect(await closing).toEqual({ done: true, value: undefined })
     expect(disposed).toBe(1)
     await runtime.dispose()
   })

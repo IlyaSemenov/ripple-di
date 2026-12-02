@@ -144,7 +144,8 @@ Factory-created values are reused whenever their provider and recorded dependenc
   `runDetached` rejects a callback result that is a generator object with `TypeError`; do not replace that check with a structural `Symbol.asyncIterator` check.
   `createDetachedStream` throws snapshot failures synchronously before creating scopes, runs the `open` callback synchronously inside the innermost reproduced scope, runs every iterator step there, and closes the scopes when the source finishes, a read fails, or the reader calls `return()`.
   External cancellation, `return()`, and source completion or failure abort the stream's signal; a recovered `throw()` keeps both the signal and scopes active.
-  Cancellation stops new reads even before the first read or during `open`, while pending operations and source finalization retain their scopes until they settle.
+  Cancellation stops new reads even before the first read or during `open`.
+  Stream cleanup waits for pending operations and source finalization before it releases the scopes.
   Concurrent close requests share one cleanup, and successful reads already in progress remain deliverable.
   Treat source read and `return()` failures as cancellation only when the internal signal is already aborted and the error equals its `reason` or has `name === "AbortError"`.
   Preserve all other source failures and every dependency teardown error, including background cleanup failures observed through `return()` or `Symbol.asyncDispose`.
