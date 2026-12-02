@@ -221,6 +221,8 @@ Factory-created values are reused whenever their provider and recorded dependenc
 
 - Run `bun test` for the directed and deterministic model-based suites.
   The package-copy suite also needs `node` on `PATH`.
+- After a change to resolution, reuse, or ownership, run the model-based suite on more seeds, such as `MODEL_SEED_COUNT=100000 bun test tests/model-based.test.ts`.
+  Replay a failing seed with `MODEL_SEED_START=<seed> MODEL_SEED_COUNT=1`.
 - Run `bun types` to type-check production code and tests when public types or TypeScript configuration change.
 - Run `bun run build` for package export, declaration, publint, and arethetypeswrong validation.
 - Run `bun run docs:build` when site pages or the VitePress configuration change.

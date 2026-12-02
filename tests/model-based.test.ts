@@ -42,9 +42,10 @@ interface ScopePair {
   readonly parent?: ScopePair
 }
 
-// Forty cases give broad deterministic coverage while keeping the test fast.
-const MODEL_SEED_START = 1
-const MODEL_SEED_COUNT = 40
+// Forty cases give broad deterministic coverage while keeping the default run fast.
+// The environment variables of the same names run more seeds or replay a failing one.
+const MODEL_SEED_START = readSeedSetting("MODEL_SEED_START", 1, 0)
+const MODEL_SEED_COUNT = readSeedSetting("MODEL_SEED_COUNT", 40, 1)
 
 // Each generated graph stays small enough to diagnose directly from its seed.
 const MIN_INPUT_COUNT = 3
@@ -78,12 +79,10 @@ const LEVEL_ONE_SCOPE_INDEX = 1
 const LEVEL_TWO_SCOPE_INDEX = 2
 const SIBLING_SCOPE_INDEX = 3
 
-it(`matches values and identity sharing for ${MODEL_SEED_COUNT} deterministic seeds`, async () => {
-  const seedLimit = MODEL_SEED_START + MODEL_SEED_COUNT
-  for (let seed = MODEL_SEED_START; seed < seedLimit; seed += 1) {
-    await verifySeed(seed)
-  }
-})
+// One test per seed keeps each run within the per-test timeout however many seeds run.
+for (let seed = MODEL_SEED_START; seed < MODEL_SEED_START + MODEL_SEED_COUNT; seed += 1) {
+  it(`matches values and identity sharing for seed ${seed}`, () => verifySeed(seed))
+}
 
 async function verifySeed(seed: number) {
   const random = createRandom(seed)
@@ -326,6 +325,19 @@ function mapsEqual(left: ReadonlyMap<number, string>, right: ReadonlyMap<number,
     }
   }
   return true
+}
+
+/** Reads an integer setting of at least `minimum` from the environment, or returns `fallback` when it is unset. */
+function readSeedSetting(name: string, fallback: number, minimum: number): number {
+  const text = process.env[name]
+  if (text === undefined || text === "") {
+    return fallback
+  }
+  const value = Number(text)
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(value) || value < minimum) {
+    throw new Error(`${name} must be an integer of at least ${minimum}, got "${text}".`)
+  }
+  return value
 }
 
 function createRandom(seed: number) {
