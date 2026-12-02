@@ -163,19 +163,14 @@ export class ScopeImpl implements ScopeContext {
     return this.close()
   }
 
-  publish<T>(cell: Cell<T>, requestedScope: ScopeContext): void {
+  publish<T>(
+    cell: Cell<T>,
+    requestedScope: ScopeContext,
+    cleanup: Finalizer["run"] | undefined,
+  ): void {
     if (this.state !== "active" && this.state !== "retiring") {
       throw new ScopeClosedError(cell.node.name, this.name, this.id, this.state)
     }
-
-    // Prepare cleanup before publishing so an invalid standard disposer cannot
-    // leave a partially cached cell behind.
-    const finalizer = cell.node.dispose
-      ? {
-          cell: cell as Cell<unknown>,
-          run: cleanupOf(cell.node.name, cell.value, cell.node.dispose),
-        }
-      : undefined
 
     this.ownedCells.set(cell.node as DependencyNode<unknown>, cell as Cell<unknown>)
     this.viewCache.set(cell.node as DependencyNode<unknown>, cell as ResolutionRef<unknown>)
@@ -184,8 +179,8 @@ export class ScopeImpl implements ScopeContext {
       cell as ResolutionRef<unknown>,
     )
 
-    if (finalizer) {
-      this.finalizers.push(finalizer)
+    if (cleanup) {
+      this.finalizers.push({ cell: cell as Cell<unknown>, run: cleanup })
     }
   }
 

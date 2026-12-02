@@ -1,6 +1,6 @@
 import { isPromise } from "node:util/types"
 
-import { nodeOf } from "./dependency"
+import { cleanupOf, nodeOf } from "./dependency"
 import {
   AsyncFactoryError,
   CrossRuntimeDependencyError,
@@ -27,11 +27,12 @@ import type {
   Cell,
   DependencyIdentityRecord,
   DependencyNode,
+  Finalizer,
   ResolutionRef,
   ScopeContext,
 } from "./graph"
 import { scopeParent } from "./graph"
-import { markedValueOf } from "./value"
+import { type FactoryResult, markedValueOf } from "./value"
 
 /** Internal resolution failure that must not be attributed to a user factory. */
 class ResolutionInvariantError extends RippleError {
@@ -217,21 +218,13 @@ function materialize<T>(
 
   pushEvaluation(frame)
   let value: T
+  let cleanup: Finalizer["run"] | undefined
   try {
-    const produced = provider.spec.factory()
-    const marked = markedValueOf(produced)
-    if (marked) {
-      value = marked.value as T
-    } else if (isPromise(produced)) {
-      throw new AsyncFactoryError(node.name, resolutionPath())
-    } else {
-      value = produced as T
-    }
-  } catch (error) {
-    if (error instanceof RippleError) {
-      throw error
-    }
-    throw new FactoryError(node.name, resolutionPath(), error)
+    value = runFactory(node, provider.spec.factory)
+    // Looking up a standard disposer can run a user getter. Keep it in the
+    // factory's frame so the getter can neither manage scopes in this runtime
+    // nor resolve the value being built.
+    cleanup = node.dispose ? cleanupOf(node.name, value, node.dispose) : undefined
   } finally {
     popEvaluation(frame)
   }
@@ -269,8 +262,34 @@ function materialize<T>(
     reusable,
     state: "ready",
   }
-  owner.publish(cell, requestedScope)
+  owner.publish(cell, requestedScope, cleanup)
   return cell
+}
+
+/**
+ * Runs a factory in the caller's frame, unwraps a marked result, and rejects an
+ * unmarked native promise.
+ *
+ * Errors other than `RippleError` are wrapped in `FactoryError`, so code that
+ * must keep its own errors, such as disposer lookup, runs outside this function.
+ */
+function runFactory<T>(node: DependencyNode<T>, factory: () => FactoryResult<T>): T {
+  try {
+    const produced = factory()
+    const marked = markedValueOf(produced)
+    if (marked) {
+      return marked.value as T
+    }
+    if (isPromise(produced)) {
+      throw new AsyncFactoryError(node.name, resolutionPath())
+    }
+    return produced as T
+  } catch (error) {
+    if (error instanceof RippleError) {
+      throw error
+    }
+    throw new FactoryError(node.name, resolutionPath(), error)
+  }
 }
 
 /**

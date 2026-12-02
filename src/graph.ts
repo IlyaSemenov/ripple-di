@@ -158,5 +158,10 @@ export interface ScopeContext extends Scope {
   state: ScopeState
 
   createScope(provisions?: ProvisionInput): ScopeContext
-  publish<T>(cell: Cell<T>, requestedScope: ScopeContext): void
+  /** Caches a new cell and registers its prepared cleanup, if any, with this owner. */
+  publish<T>(
+    cell: Cell<T>,
+    requestedScope: ScopeContext,
+    cleanup: Finalizer["run"] | undefined,
+  ): void
 }

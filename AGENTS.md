@@ -104,6 +104,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
   Keep the options-only overload of `defineDependency` before its factory-first overload so TypeScript reports invalid values against `() => T`.
   A factory passed as the first argument is the only way to define a built-in fallback; do not add `default`, `value`, or `initial` options.
   Factories may resolve dependencies from their current scope but cannot manage installation or scope context and lifecycle in their own runtime.
+  Look up the standard disposer of a factory value inside the factory's evaluation frame, so its getters follow the same rules and their dependency reads are recorded as inputs of the value.
 - Code that runs while a runtime reads provisions, such as a disposer getter of a provided value, a getter of a provision list element, or an override runner's provision factory, cannot manage installations or scopes in that runtime.
   Run user code that supplies provisions through `readProvisions`.
   After checking that child creation is allowed, keep input normalization, validation, and child construction together inside one `readProvisions` call.

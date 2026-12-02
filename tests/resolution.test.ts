@@ -645,6 +645,87 @@ describe("resolution and tracking", () => {
     await runtime.dispose()
   })
 
+  it("treats a disposer getter of a factory value as part of the factory", async () => {
+    const runtime = createRuntime()
+    let reentry: (() => unknown) | undefined
+    let factoryCalls = 0
+    const useResource = runtime.defineDependency(
+      () => {
+        factoryCalls += 1
+        return {
+          get [Symbol.dispose]() {
+            const invoke = reentry
+            reentry = undefined
+            invoke?.()
+            return () => {}
+          },
+        }
+      },
+      { name: "resource", dispose: true },
+    )
+
+    reentry = () => runtime.dispose()
+    expect(() => runtime.resolve(useResource)).toThrow(FactoryScopeOperationError)
+    reentry = () => useResource()
+    expect(() => runtime.resolve(useResource)).toThrow(DependencyCycleError)
+    expect(factoryCalls).toBe(2)
+    await runtime.dispose()
+  })
+
+  it("records dependencies that a disposer getter of a factory value reads", async () => {
+    const runtime = createRuntime()
+    const useConfig = runtime.defineDependency(() => "root", { name: "config" })
+    const disposed: string[] = []
+    const useResource = runtime.defineDependency(
+      () => ({
+        get [Symbol.dispose]() {
+          const config = useConfig()
+          return () => {
+            disposed.push(config)
+          }
+        },
+      }),
+      { name: "resource", dispose: true },
+    )
+
+    const shared = runtime.resolve(useResource)
+    const scope = runtime.createScope(provide(useConfig, "scoped"))
+    expect(scope.resolve(useResource)).not.toBe(shared)
+    await scope.close()
+    expect(disposed).toEqual(["scoped"])
+    await runtime.dispose()
+    expect(disposed).toEqual(["scoped", "root"])
+  })
+
+  it("propagates a disposer getter error directly and wraps it for a consumer factory", async () => {
+    const runtime = createRuntime()
+    const failure = new Error("getter")
+    const useResource = runtime.defineDependency(
+      () => ({
+        get [Symbol.dispose](): () => void {
+          throw failure
+        },
+      }),
+      { name: "resource", dispose: true },
+    )
+    const useConsumer = runtime.defineDependency(() => useResource(), { name: "consumer" })
+    const errorOf = (resolve: () => unknown) => {
+      try {
+        resolve()
+      } catch (error) {
+        return error
+      }
+      return undefined
+    }
+
+    expect(errorOf(() => runtime.resolve(useResource))).toBe(failure)
+    const consumerError = errorOf(() => runtime.resolve(useConsumer))
+    expect(consumerError).toBeInstanceOf(FactoryError)
+    expect((consumerError as FactoryError).dependencyName).toBe("consumer")
+    expect((consumerError as FactoryError).cause).toBe(failure)
+    await runtime.dispose()
+  })
+
   it("localizes a value that caught a failed dependency read", async () => {
     const runtime = createRuntime()
     const useConfig = runtime.defineDependency(() => "root", {
