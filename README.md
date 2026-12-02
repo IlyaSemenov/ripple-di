@@ -1,9 +1,9 @@
 # Ripple DI
 
-**Next-generation dependency injection for TypeScript.**
+**Override one dependency. Rebuild only what depends on it.**
 
-Override a dependency for one request, test, or job.
-Ripple DI gives everything that uses it the scoped version, reuses everything else, and cleans up temporary resources when the work is done.
+Ripple DI is next-generation dependency injection for TypeScript.
+Apply an override to one request, test, or job: it follows the work across `await`, and the resources built for it are cleaned up when the work is done.
 
 No decorators, reflection metadata, string tokens, or container object are needed in application code.
 

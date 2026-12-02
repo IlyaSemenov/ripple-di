@@ -1,7 +1,7 @@
 {
   "name": "ripple-di",
   "version": "3.3.1",
-  "description": "Next-generation DI for TypeScript with async scopes, transitive overrides, and automatic resource cleanup.",
+  "description": "Next-generation dependency injection for TypeScript: override one dependency, and only what depends on it is rebuilt.",
   "keywords": [
     "async-context",
     "async-hooks",
