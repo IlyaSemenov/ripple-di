@@ -3,3 +3,4 @@
 Guides for specific development tasks.
 
 - [User documentation](user-documentation.md): how to write the user documentation.
+- [Benchmarks](benchmarks.md): how to run and compare benchmarks.
