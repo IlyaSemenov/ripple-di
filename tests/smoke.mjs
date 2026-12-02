@@ -21,6 +21,7 @@ import {
   dispose,
   inspectDependency,
   install,
+  memoize,
   MissingProviderError,
   provide,
   resolve,
@@ -157,6 +158,19 @@ function checkOwnedValueCleanup() {
   assert.deepEqual([...closedDatabases].sort(), ["left", "manual", "right", "scoped"])
 }
 
+// Node calls the callback of `AsyncLocalStorage.run` with a `null` receiver, which a memo rejects.
+async function checkMemoizedScopeCallback() {
+  const useLocale = defineDependency(() => "en")
+  const readLocale = memoize(function () {
+    assert.equal(this, undefined)
+    return useLocale()
+  })
+  const scope = createScope(provide(useLocale, "de"))
+
+  assert.equal(scope.run(readLocale), "de")
+  await scope.close()
+}
+
 // Promise detection depends on the host runtime's native promise.
 async function checkPromiseHandling() {
   const useAsyncFactory = defineDependency(async () => "value")
@@ -290,6 +304,7 @@ await checkOverrideRunner()
 await checkValueOverride()
 await checkManualScope()
 checkOwnedValueCleanup()
+await checkMemoizedScopeCallback()
 await checkPromiseHandling()
 await checkAwaitableValue()
 await checkMultipleRuntimes()

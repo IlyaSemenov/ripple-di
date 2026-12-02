@@ -130,7 +130,8 @@ export class ScopeImpl implements ScopeContext {
   run<TCallbackResult>(callback: () => TCallbackResult): TCallbackResult {
     this.runtime.assertScopeManagementAllowed("Scope.run")
     this.assertActive("<run>")
-    return this.runtime.ambient.run(this, callback)
+    // Call the callback directly because `AsyncLocalStorage.run` supplies a runtime-specific receiver, such as `null` on Node.
+    return this.runtime.ambient.run(this, () => callback())
   }
 
   withOverrides<TCallbackResult>(
