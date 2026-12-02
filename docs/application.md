@@ -80,11 +80,9 @@ export function getPlatformProvisions() {
 
 ```ts
 // startup.ts
-import { dispose, install } from "ripple-di"
+import { install } from "ripple-di"
 
 install(getCoreProvisions(), platformEnabled && getPlatformProvisions())
-
-onShutdown(() => dispose())
 ```
 
 `install` accepts provisions and lists of them, and skips `false`, `null`, and `undefined`, so a module can be wired conditionally.
@@ -96,15 +94,21 @@ Tests have a single composition root too: install the provisions of every module
 
 ## Shut down
 
-Call `dispose()` when the application stops:
+When the application stops, stop accepting new requests and jobs, let the current ones finish or cancel them, and then call `dispose()`:
 
 ```ts
 import { dispose } from "ripple-di"
 
+// Stop accepting new requests and pause the job queues.
+await stopAcceptingWork()
+// Wait for the requests and jobs in progress, cancelling those that take too long.
+await finishCurrentWork()
 await dispose()
 ```
 
-It closes the installation and every scope, and cleans up every value that Ripple DI still owns.
+`dispose()` closes the installation and every scope, and cleans up every value that Ripple DI still owns.
+It does not wait for work in progress: it closes the scopes of that work too, and once the scope of a running request closes, its further dependency calls throw `ScopeClosedError`.
+Wait for detached work before `dispose()` too: await the promises that `runDetached` returns, and [close long-lived streams](./background-work#read-an-async-source) with `await stream[Symbol.asyncDispose]()`.
 The runtime cannot be used afterward, so do not call `dispose()` between tests; use [overrides](./testing) for each test instead.
 
 Values created inside `withOverrides` do not wait for shutdown; they are cleaned up when their callback finishes.
