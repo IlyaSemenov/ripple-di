@@ -54,6 +54,7 @@
     "bench": "bun bench/speed.mjs",
     "bench:memory": "bun bench/memory.mjs",
     "types": "bun check && bun check -p tests",
+    "types:minimum": "node node_modules/typescript-minimum/bin/tsc -p tests/minimum-typescript",
     "prepublishOnly": "bun run build",
     "release": "changesets-release",
     "lint": "oxlint --fix && oxfmt",
@@ -72,6 +73,7 @@
     "publint": "^0.3.25",
     "tsdown": "^0.23.7",
     "typescript": "^7.0.2",
+    "typescript-minimum": "npm:typescript@5.4.5",
     "vitepress": "^1.6.4"
   },
   "engines": {

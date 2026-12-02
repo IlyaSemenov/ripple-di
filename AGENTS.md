@@ -179,6 +179,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
 
 - Update the affected site pages together with a change to the public API or behavior.
 - Declare the minimum runtime versions in `engines` and in the install section of `docs/getting-started.md`.
+  Declare the minimum TypeScript version in the same section, and pin the `typescript-minimum` dev dependency to a patch release of that minor version.
 - Write public documentation and JSDoc text for an application developer who does not know Ripple DI internals.
 - When a change makes an existing statement false, fix that statement rather than add an explanation next to it.
 - Add JSDoc to every exported declaration and to internal helpers whose contract, inputs, output, or failure behavior is not obvious.
@@ -209,6 +210,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
 - `tests/script.ts` runs a script in a separate Bun process, where unhandled rejections fail the process, and holds no tests.
 - `tests/smoke.mjs` exercises the built package through its public entry points on other runtimes, so it uses `node:assert` instead of `bun:test` and stays inside the language and library level supported by the oldest claimed Node version.
   It writes a temporary package copy, so Deno runs it with environment, read, and write permissions.
+- `tests/minimum-typescript/` type-checks a consumer of the built package with the minimum supported TypeScript version, without `@types/node`.
 
 - Add a `describe` block where the file gives a reason for it: several APIs or behaviors in one file, or a fixture that belongs to some cases but not all.
   Name such a block after what it covers and keep its fixtures inside it.
@@ -225,6 +227,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
   Replay a failing seed with `MODEL_SEED_START=<seed> MODEL_SEED_COUNT=1`.
 - Run `bun types` to type-check production code and tests when public types or TypeScript configuration change.
 - Run `bun run build` for package export, declaration, publint, and arethetypeswrong validation.
+- Run `bun types:minimum` after building the package when public types change.
 - Run `bun run docs:build` when site pages or the VitePress configuration change.
 - Run `bun smoke` after a build when the runtime surface or the claimed runtime support changes.
   CI repeats that smoke test on Bun, Node 18.18.0, Node 24, and Deno, and a release waits for it.

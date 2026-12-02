@@ -89,6 +89,9 @@ jobs:
       - name: Typecheck package
         run: bun run types
 
+      - name: Check declarations with the minimum supported TypeScript version
+        run: bun run types:minimum
+
       - name: Test package
         run: bun run test
 

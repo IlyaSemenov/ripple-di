@@ -10,6 +10,8 @@ Ripple DI runs on Node.js 18.18 or newer, Bun, and Deno with Node compatibility.
 It relies on `node:async_hooks`, so it does not run in browsers.
 The package is published as ESM only.
 
+The type definitions require TypeScript 5.4 or newer.
+
 ## Define dependencies
 
 Define each dependency once, in the module that owns it, and call it wherever the value is needed:
