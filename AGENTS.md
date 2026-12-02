@@ -203,7 +203,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
 - `tests/inspection.test.ts` covers the inputs that `inspectDependency` lists.
 - `tests/scope-lifecycle.test.ts` covers scope creation, async context, ownership, disposal, retirement, close, and leaked scopes.
 - `tests/overrides.test.ts` covers override runners, their layers, value overrides, and per-call isolation.
-- `tests/model-based.test.ts` compares generated graphs with a deterministic reference resolver.
+- `tests/model-based.test.ts` compares the values, identity sharing, ownership, and disposal of generated graphs with a deterministic reference model.
 - `tests/shared-copies.test.ts` builds physical package copies and runs the `tests/shared-copies/` scenarios in separate Bun and Node processes, including bundled copies and cross-copy types.
 - `tests/awaitable.ts` provides the shared awaitable test double and holds no tests.
 - `tests/script.ts` runs a script in a separate Bun process, where unhandled rejections fail the process, and holds no tests.
@@ -221,7 +221,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
 
 - Run `bun test` for the directed and deterministic model-based suites.
   The package-copy suite also needs `node` on `PATH`.
-- After a change to resolution, reuse, or ownership, run the model-based suite on more seeds, such as `MODEL_SEED_COUNT=100000 bun test tests/model-based.test.ts`.
+- After a change to resolution, reuse, ownership, or disposal, run the model-based suite on more seeds, such as `MODEL_SEED_COUNT=100000 bun test tests/model-based.test.ts`.
   Replay a failing seed with `MODEL_SEED_START=<seed> MODEL_SEED_COUNT=1`.
 - Run `bun types` to type-check production code and tests when public types or TypeScript configuration change.
 - Run `bun run build` for package export, declaration, publint, and arethetypeswrong validation.
