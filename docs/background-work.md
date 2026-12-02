@@ -65,9 +65,14 @@ Every read then runs in the same scopes.
 Read the stream with `for await` or declare it with `await using`; both close the scopes when the reader leaves.
 The scopes also close when the source finishes, a read fails, or the external signal aborts.
 
-The second argument of `open` is a signal that aborts when the stream starts closing for any reason.
+The second argument of `open` is a signal that aborts when the stream starts closing in any of these ways.
 Pass it to the operations inside the source, such as the `delay` above, so that they stop promptly; an operation that ignores it delays cleanup until it finishes on its own.
 After the signal aborts, an error that is its `reason` or is named `AbortError` ends the stream normally, so the source does not need to catch it; other errors still reach the reader.
 To tell external cancellation from other reasons for closing, check the external signal directly.
 
 After external cancellation, await `return()` or `Symbol.asyncDispose` on the stream to wait for cleanup and see its errors.
+
+Closing the installation or calling `dispose()` aborts the signal given to `open` and closes the stream's scopes without waiting for the source.
+The source's `return()` is not called, so a generator paused at `yield` does not run its `finally` blocks.
+The first read that would otherwise end the stream normally rejects with `ScopeClosedError` instead, or with an `AggregateError` containing it if cleanup also fails.
+To let a source finish its cleanup while its dependencies are still available, await `stream[Symbol.asyncDispose]()` before closing the installation or calling `dispose()`.

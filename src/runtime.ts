@@ -179,6 +179,12 @@ export interface Runtime extends AsyncDisposable {
    * `AbortError` ends the stream normally.
    * After external cancellation, await `return()` or `Symbol.asyncDispose` to
    * wait for cleanup and see its errors.
+   * Closing the installation or disposing the runtime aborts that signal and
+   * closes the scopes without closing the source, so a generator paused at
+   * `yield` does not run its `finally` blocks.
+   * The first read that would otherwise end the stream normally rejects with
+   * `ScopeClosedError` instead, or with an `AggregateError` containing it if
+   * cleanup also fails.
    */
   createDetachedStream<T>(
     open: (scope: Scope, signal: AbortSignal) => AsyncIterable<T>,

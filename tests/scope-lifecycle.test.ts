@@ -807,37 +807,6 @@ describe("detached stream", () => {
     await installation.close()
     await runtime.dispose()
   })
-
-  it("reports a closed context to the reader after its installation closes", async () => {
-    const runtime = createRuntime()
-    let disposed = 0
-    const useConnection = runtime.defineDependency<object>({
-      name: "connection",
-      dispose: () => {
-        disposed += 1
-      },
-    })
-    const installation = runtime.install([])
-
-    const stream = await runtime.withOverrides(
-      provideFactory(useConnection, () => ({})),
-      () =>
-        runtime.createDetachedStream(async function* () {
-          while (true) {
-            useConnection()
-            yield "reading"
-          }
-        }),
-    )
-    const reader = stream[Symbol.asyncIterator]()
-
-    expect((await reader.next()).value).toBe("reading")
-    await installation.close()
-    expect(disposed).toBe(1)
-    expect(await reader.next().catch(error => error)).toBeInstanceOf(ScopeClosedError)
-    expect(await reader.return?.()).toEqual({ done: true, value: undefined })
-    await runtime.dispose()
-  })
 })
 
 describe("detached stream cancellation", () => {
@@ -1367,6 +1336,448 @@ describe("detached stream cancellation", () => {
     await expect(reader.return?.()).rejects.toBe(error)
     expect(await reader.next()).toEqual({ done: true, value: undefined })
     expect(disposed).toBe(1)
+    await runtime.dispose()
+  })
+})
+
+describe("detached stream shutdown", () => {
+  it("reports a closed context to the reader after its installation closes", async () => {
+    const runtime = createRuntime()
+    let disposed = 0
+    const useConnection = runtime.defineDependency<object>({
+      name: "connection",
+      dispose: () => {
+        disposed += 1
+      },
+    })
+    const installation = runtime.install([])
+
+    const stream = await runtime.withOverrides(
+      provideFactory(useConnection, () => ({})),
+      () =>
+        runtime.createDetachedStream(async function* () {
+          while (true) {
+            useConnection()
+            yield "reading"
+          }
+        }),
+    )
+    const reader = stream[Symbol.asyncIterator]()
+
+    expect((await reader.next()).value).toBe("reading")
+    await installation.close()
+    expect(disposed).toBe(1)
+    expect(await reader.next().catch(error => error)).toBeInstanceOf(ScopeClosedError)
+    expect(await reader.return?.()).toEqual({ done: true, value: undefined })
+    await runtime.dispose()
+  })
+
+  it.each(["installation close", "runtime dispose", "runtime dispose without installation"])(
+    "aborts the signal of an unread stream on %s before disposing its dependencies",
+    async shutdown => {
+      const runtime = createRuntime()
+      let disposed = 0
+      const useConnection = runtime.defineDependency<object>({
+        dispose: () => {
+          disposed += 1
+        },
+      })
+      const installation =
+        shutdown === "runtime dispose without installation" ? undefined : runtime.install([])
+      let streamSignal!: AbortSignal
+      let disposedOnAbort: number | undefined
+
+      const stream = await runtime.withOverrides(
+        provideFactory(useConnection, () => ({})),
+        () =>
+          runtime.createDetachedStream((_scope, signal) => {
+            streamSignal = signal
+            signal.addEventListener("abort", () => {
+              disposedOnAbort = disposed
+            })
+            useConnection()
+            return (async function* () {
+              yield "unreachable"
+            })()
+          }),
+      )
+
+      // Closing the scope that created the stream does not cancel it.
+      expect(streamSignal.aborted).toBe(false)
+      await (shutdown === "installation close" ? installation?.close() : runtime.dispose())
+
+      expect(disposedOnAbort).toBe(0)
+      expect(streamSignal.reason).toBeInstanceOf(ScopeClosedError)
+      expect(disposed).toBe(1)
+      await expect(stream.next()).rejects.toBe(streamSignal.reason)
+      expect(await stream.next()).toEqual({ done: true, value: undefined })
+      await runtime.dispose()
+    },
+  )
+
+  it("does not wait for a source that ignores the signal on shutdown", async () => {
+    const runtime = createRuntime()
+    let disposed = 0
+    const useConnection = runtime.defineDependency<object>({
+      dispose: () => {
+        disposed += 1
+      },
+    })
+    const installation = runtime.install([])
+    let notifyReading!: () => void
+    const reading = new Promise<void>(resolve => {
+      notifyReading = resolve
+    })
+    let returns = 0
+    let reentrantClose: Promise<IteratorResult<never>> | undefined
+
+    const stream = await runtime.withOverrides(
+      provideFactory(useConnection, () => ({})),
+      () =>
+        runtime.createDetachedStream((_scope, signal) => {
+          useConnection()
+          signal.addEventListener("abort", () => {
+            reentrantClose = stream.return()
+          })
+          return {
+            [Symbol.asyncIterator]: () => ({
+              next: () => {
+                notifyReading()
+                return new Promise<IteratorResult<never>>(() => {})
+              },
+              return: async () => {
+                returns += 1
+                return { done: true as const, value: undefined }
+              },
+            }),
+          }
+        }),
+    )
+    void stream.next()
+    await reading
+    await installation.close()
+
+    expect(disposed).toBe(1)
+    expect(await reentrantClose).toEqual({ done: true, value: undefined })
+    expect(returns).toBe(0)
+    await runtime.dispose()
+  })
+
+  it("shuts down a stream entered by another stream's abort listener", async () => {
+    const runtime = createRuntime()
+    const installation = runtime.install([])
+    let otherRead: Promise<unknown> | undefined
+    let otherClose: Promise<unknown> | undefined
+    // Opened first, so the closing installation notifies it before `other`.
+    const first = runtime.createDetachedStream((_scope, signal) => {
+      signal.addEventListener("abort", () => {
+        otherRead = other.next()
+        otherClose = other.return()
+      })
+      return (async function* () {
+        yield "unreachable"
+      })()
+    })
+    let otherSignal!: AbortSignal
+    let otherReads = 0
+    let otherReturns = 0
+    const other = runtime.createDetachedStream((_scope, signal) => {
+      otherSignal = signal
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            otherReads += 1
+            return { done: false as const, value: "other" }
+          },
+          return: async () => {
+            otherReturns += 1
+            return { done: true as const, value: undefined }
+          },
+        }),
+      }
+    })
+
+    await installation.close()
+
+    await expect(otherRead).rejects.toBe(otherSignal.reason)
+    expect(otherSignal.reason).toBeInstanceOf(ScopeClosedError)
+    expect(await otherClose).toEqual({ done: true, value: undefined })
+    expect(otherReads).toBe(0)
+    expect(otherReturns).toBe(0)
+    await first.return()
+    await runtime.dispose()
+  })
+
+  it("reports a shutdown to a pending read when an abort listener calls stream.return()", async () => {
+    const runtime = createRuntime()
+    const installation = runtime.install([])
+    let notifyReading!: () => void
+    const reading = new Promise<void>(resolve => {
+      notifyReading = resolve
+    })
+    let streamSignal!: AbortSignal
+    let closing: Promise<IteratorResult<never>> | undefined
+
+    const stream = runtime.createDetachedStream((_scope, signal) => {
+      streamSignal = signal
+      signal.addEventListener("abort", () => {
+        closing = stream.return()
+      })
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            new Promise<IteratorResult<never>>((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+              notifyReading()
+            }),
+        }),
+      }
+    })
+    const pendingRead = stream.next()
+    await reading
+    await installation.close()
+
+    await expect(pendingRead).rejects.toBe(streamSignal.reason)
+    expect(streamSignal.reason).toBeInstanceOf(ScopeClosedError)
+    expect(await closing).toEqual({ done: true, value: undefined })
+    expect(await stream.next()).toEqual({ done: true, value: undefined })
+    await runtime.dispose()
+  })
+
+  it.each(["without", "with"])(
+    "reports a shutdown with a teardown failure to a pending read %s return() from an abort listener",
+    async reentry => {
+      const runtime = createRuntime()
+      const failure = new Error("disposal failed")
+      const useConnection = runtime.defineDependency<object>({
+        dispose: () => {
+          throw failure
+        },
+      })
+      const installation = runtime.install([])
+      let notifyReading!: () => void
+      const reading = new Promise<void>(resolve => {
+        notifyReading = resolve
+      })
+      let streamSignal!: AbortSignal
+      let closing: Promise<unknown> | undefined
+
+      const stream = await runtime.withOverrides(
+        provideFactory(useConnection, () => ({})),
+        () =>
+          runtime.createDetachedStream((_scope, signal) => {
+            streamSignal = signal
+            useConnection()
+            if (reentry === "with") {
+              signal.addEventListener("abort", () => {
+                closing = stream.return().catch((error: unknown) => error)
+              })
+            }
+            return {
+              [Symbol.asyncIterator]: () => ({
+                next: () =>
+                  new Promise<IteratorResult<never>>((_resolve, reject) => {
+                    signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+                    notifyReading()
+                  }),
+              }),
+            }
+          }),
+      )
+      const pendingRead = stream.next().catch((error: unknown) => error)
+      await reading
+      await installation.close().catch(() => {})
+
+      const error = await pendingRead
+      expect(error).toBeInstanceOf(AggregateError)
+      expect((error as AggregateError).errors).toEqual([streamSignal.reason, failure])
+      expect(await closing).toBe(reentry === "with" ? failure : undefined)
+      await runtime.dispose()
+    },
+  )
+
+  it("reports a shutdown to a concurrent read after another read fails on its own", async () => {
+    const runtime = createRuntime()
+    const installation = runtime.install([])
+    const failure = new Error("read failed")
+    let streamSignal!: AbortSignal
+    let reads = 0
+
+    const stream = runtime.createDetachedStream((_scope, signal) => {
+      streamSignal = signal
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: () => {
+            reads += 1
+            const failing = reads === 1
+            return new Promise<IteratorResult<never>>((resolve, reject) => {
+              signal.addEventListener(
+                "abort",
+                () => (failing ? reject(failure) : resolve({ done: true, value: undefined })),
+                { once: true },
+              )
+            })
+          },
+        }),
+      }
+    })
+    const failingRead = stream.next().catch((error: unknown) => error)
+    const endingRead = stream.next().catch((error: unknown) => error)
+    await installation.close()
+
+    expect(await failingRead).toBe(failure)
+    expect(await endingRead).toBe(streamSignal.reason)
+    await runtime.dispose()
+  })
+
+  it("does not report a pending read's child scope as leaked during shutdown", async () => {
+    const runtime = createRuntime()
+    let releaseDisposal!: () => void
+    const disposal = new Promise<void>(resolve => {
+      releaseDisposal = resolve
+    })
+    const useSlowResource = runtime.defineDependency<object>({ dispose: () => disposal })
+    const installation = runtime.install([])
+    // Created first, so the installation is still disposing its resource while
+    // the stream is read.
+    runtime.createScope(provide(useSlowResource, {}, { dispose: true }))
+    let unblockRead!: () => void
+    const readGate = new Promise<void>(resolve => {
+      unblockRead = resolve
+    })
+    let notifyReading!: () => void
+    const reading = new Promise<void>(resolve => {
+      notifyReading = resolve
+    })
+    let streamSignal!: AbortSignal
+    const stream = runtime.createDetachedStream((_scope, signal) => {
+      streamSignal = signal
+      return {
+        [Symbol.asyncIterator]: () => ({
+          next: () =>
+            runtime.withOverrides([], async () => {
+              notifyReading()
+              await readGate
+              return { done: false as const, value: "late value" }
+            }),
+        }),
+      }
+    })
+    const pendingRead = stream.next()
+    await reading
+    const closing = installation.close()
+
+    await expect(stream.next()).rejects.toBe(streamSignal.reason)
+    releaseDisposal()
+    unblockRead()
+    await closing
+    expect(await pendingRead).toEqual({ done: false, value: "late value" })
+    await runtime.dispose()
+  })
+
+  it("closes the base scope when removing the external abort listener fails", async () => {
+    const runtime = createRuntime()
+    let disposed = 0
+    const useConnection = runtime.defineDependency<object>({
+      dispose: () => {
+        disposed += 1
+      },
+    })
+    const installation = runtime.install([])
+    const failure = new Error("cannot remove listener")
+    const externalSignal = new AbortController().signal
+    externalSignal.removeEventListener = () => {
+      throw failure
+    }
+    let streamSignal!: AbortSignal
+
+    const stream = await runtime.withOverrides(
+      provideFactory(useConnection, () => ({})),
+      () =>
+        runtime.createDetachedStream(
+          (_scope, signal) => {
+            streamSignal = signal
+            useConnection()
+            return (async function* () {
+              yield "unreachable"
+            })()
+          },
+          { signal: externalSignal },
+        ),
+    )
+
+    const error = await installation.close().catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(AggregateError)
+    expect((error as AggregateError).errors).toEqual([failure])
+    expect(streamSignal.aborted).toBe(true)
+    expect(disposed).toBe(1)
+    await expect(stream.next()).rejects.toBe(streamSignal.reason)
+    await runtime.dispose()
+  })
+
+  it("reports a shutdown during opening to the first read", async () => {
+    const runtime = createRuntime()
+    let disposed = 0
+    const useConnection = runtime.defineDependency<object>({
+      dispose: () => {
+        disposed += 1
+      },
+    })
+    const installation = runtime.install([])
+    let closing!: Promise<void>
+    let streamSignal!: AbortSignal
+
+    const stream = await runtime.withOverrides(
+      provideFactory(useConnection, () => ({})),
+      () =>
+        runtime.createDetachedStream((_scope, signal) => {
+          streamSignal = signal
+          useConnection()
+          closing = installation.close()
+          expect(signal.aborted).toBe(true)
+          return (async function* () {
+            yield "unreachable"
+          })()
+        }),
+    )
+    await closing
+
+    expect(disposed).toBe(1)
+    await expect(stream.next()).rejects.toBe(streamSignal.reason)
+    expect(await stream.return()).toEqual({ done: true, value: undefined })
+    await runtime.dispose()
+  })
+
+  it("prefers shutdown over external cancellation during open()", async () => {
+    const runtime = createRuntime()
+    const installation = runtime.install([])
+    const controller = new AbortController()
+    // Opened first, so the closing installation notifies it before the stream
+    // that is still opening.
+    const first = runtime.createDetachedStream((_scope, signal) => {
+      signal.addEventListener("abort", () => controller.abort())
+      return (async function* () {
+        yield "unreachable"
+      })()
+    })
+    let closing!: Promise<void>
+    let streamSignal!: AbortSignal
+
+    const stream = runtime.createDetachedStream(
+      (_scope, signal) => {
+        streamSignal = signal
+        closing = installation.close()
+        return (async function* () {
+          yield "unreachable"
+        })()
+      },
+      { signal: controller.signal },
+    )
+    await closing
+
+    expect(streamSignal.reason).toBeInstanceOf(ScopeClosedError)
+    await expect(stream.next()).rejects.toBe(streamSignal.reason)
+    await first.return()
     await runtime.dispose()
   })
 })

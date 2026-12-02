@@ -83,6 +83,8 @@ export class ScopeImpl implements ScopeContext {
 
   private readonly lifecycle = createDeferred()
   private closingStarted = false
+  // Created on first use, because most scopes have no closing listeners.
+  private closingListeners: Set<() => void> | undefined
   readonly [scopeParent]: ScopeImpl | undefined
 
   constructor(
@@ -137,6 +139,14 @@ export class ScopeImpl implements ScopeContext {
   ): Promise<Awaited<TCallbackResult>> {
     this.runtime.assertScopeManagementAllowed("Scope.withOverrides")
     return withChildScope(this, provisions, callback)
+  }
+
+  onClosing(listener: () => void): () => void {
+    const listeners = (this.closingListeners ??= new Set())
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
   }
 
   retire(): Promise<void> {
@@ -217,12 +227,22 @@ export class ScopeImpl implements ScopeContext {
     }
     this.closingStarted = true
     this.state = "closing"
-    void this.performClose(force)
+    // Notify before performClose(), which can run the first disposer synchronously.
+    const errors: unknown[] = []
+    const listeners = this.closingListeners
+    this.closingListeners = undefined
+    for (const listener of listeners ?? []) {
+      try {
+        listener()
+      } catch (error) {
+        collectError(errors, error)
+      }
+    }
+    void this.performClose(force, errors)
   }
 
-  private async performClose(force: boolean): Promise<void> {
-    const errors: unknown[] = []
-
+  /** Cleans up the children and values, reporting the given errors with teardown failures. */
+  private async performClose(force: boolean, errors: unknown[]): Promise<void> {
     try {
       if (force) {
         // oxlint-disable-next-line unicorn/no-useless-spread -- closing a child removes it from this set, so iterate over a snapshot.

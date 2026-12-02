@@ -158,6 +158,13 @@ export interface ScopeContext extends Scope {
   state: ScopeState
 
   createScope(provisions?: ProvisionInput): ScopeContext
+  /**
+   * Calls a listener once when this scope starts closing, before any of its
+   * children or values are cleaned up, and returns a function that removes it.
+   *
+   * A listener failure is reported with the scope's teardown failures.
+   */
+  onClosing(listener: () => void): () => void
   /** Caches a new cell and registers its prepared cleanup, if any, with this owner. */
   publish<T>(
     cell: Cell<T>,

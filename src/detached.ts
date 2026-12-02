@@ -151,13 +151,26 @@ export function createDetachedScopeStream<T>(
   }
   let closing: Promise<void> | undefined
   let finishing: Promise<IteratorReturnResult<undefined>> | undefined
+  // Set when the base scope starts closing while the stream is open; the base
+  // then disposes the stream's scopes without waiting for the source.
+  let shutdown: ScopeClosedError | undefined
+  let shutdownReported = false
   const pending = new Set<Promise<IteratorResult<T>>>()
 
   /** Stops new reads before notifying cancellation listeners, which may reenter the stream. */
   function stop(reason?: unknown): void {
+    // A repeated stop must not throw from a failed removal again, because
+    // close() calls it after publishing its cleanup promise.
+    if (stopped) {
+      return
+    }
     stopped = true
-    signal?.removeEventListener("abort", onAbort)
-    controller.abort(reason)
+    stopListeningForShutdown()
+    try {
+      signal?.removeEventListener("abort", onAbort)
+    } finally {
+      controller.abort(reason)
+    }
   }
 
   /** Recognizes source cancellation before cleanup itself aborts the signal. */
@@ -174,16 +187,26 @@ export function createDetachedScopeStream<T>(
   function close(): Promise<void> {
     // Publish the shared cleanup promise before notifying application code.
     closing ??= Promise.resolve().then(async () => {
-      // Custom iterators need not serialize their operations, so a read can
-      // still use the scopes after another read or return() has ended the
-      // source. Its non-cancellation failures remain observable through its own
-      // call. A retiring scope still serves active children, which a pending
-      // read may be using.
-      if (innermost.state === "active" || innermost.state === "retiring") {
-        await Promise.allSettled(pending)
-      }
       const errors: unknown[] = []
-      await closeTemporaryScopes(outermost, innermost, errors)
+      if (shutdown) {
+        // The base scope disposes the scopes without waiting, so a read still
+        // running may hold a child scope; only teardown failures matter here.
+        try {
+          await outermost.close()
+        } catch (error) {
+          collectError(errors, error)
+        }
+      } else {
+        // Custom iterators need not serialize their operations, so a read can
+        // still use the scopes after another read or return() has ended the
+        // source. Its non-cancellation failures remain observable through its
+        // own call. A retiring scope still serves active children, which a
+        // pending read may be using.
+        if (innermost.state === "active" || innermost.state === "retiring") {
+          await Promise.allSettled(pending)
+        }
+        await closeTemporaryScopes(outermost, innermost, errors)
+      }
       throwCollected(errors, failureMessage)
     })
     stop()
@@ -219,9 +242,12 @@ export function createDetachedScopeStream<T>(
       if (!isCancellation(error)) errors.push(error)
     }
 
-    // Cancellation owns cleanup until return() and all outstanding source
-    // operations settle; a concurrent next() must not dispose their resources.
+    // A concurrent read waits for cleanup already started by finish() rather
+    // than disposing resources that other operations may still use.
     if (finishing) {
+      if (result.done) {
+        reportShutdown(errors)
+      }
       try {
         await finishing
       } catch (error) {
@@ -231,11 +257,34 @@ export function createDetachedScopeStream<T>(
       // A read started before cancellation still delivers its successful value.
       return result.done ? finished : result
     }
-    return errors.length > 0 || result.done ? release(errors) : result
+    if (errors.length === 0 && !result.done) {
+      return result
+    }
+    reportShutdown(errors)
+    return release(errors)
   }
 
-  /** Cancels reads, waits for source finalization in its scope, then releases the scopes. */
+  /**
+   * Makes the first read that ends after a shutdown without a failure of its
+   * own reject with the shutdown, so that the reader can tell a cut-short
+   * source from a finished one.
+   *
+   * Call it before collecting teardown failures, which the read reports
+   * together with the shutdown.
+   */
+  function reportShutdown(errors: unknown[]): void {
+    if (shutdown && !shutdownReported && errors.length === 0) {
+      shutdownReported = true
+      errors.push(shutdown)
+    }
+  }
+
+  /**
+   * Cancels reads, lets the source finalize in its scope unless the stream was
+   * shut down, then releases the scopes.
+   */
   function finish(reason?: unknown): Promise<IteratorReturnResult<undefined>> {
+    shutDownIfBaseIsClosing()
     if (finishing) {
       return finishing
     }
@@ -250,8 +299,10 @@ export function createDetachedScopeStream<T>(
     // Assign before aborting: abort listeners can call return() recursively.
     finishing = Promise.resolve().then(async () => {
       const errors: unknown[] = []
-      // Calling source.return() requires entering the scope, which only an active scope allows.
-      if (innermost.state === "active") {
+      // Calling source.return() requires entering the scope, which only an
+      // active scope allows. After a shutdown the scopes are being disposed
+      // regardless, so the source cannot finish its cleanup with them.
+      if (!shutdown && innermost.state === "active") {
         try {
           await innermost.run(() => source.return?.())
         } catch (error) {
@@ -269,18 +320,53 @@ export function createDetachedScopeStream<T>(
     if (opened) {
       void finish(signal?.reason).catch(() => {})
     } else {
-      // Cancellation may happen before or synchronously inside open().
+      // Cancellation may happen before or synchronously inside open(), where
+      // a shutdown must still take precedence.
+      shutDownIfBaseIsClosing()
       stop(signal?.reason)
     }
   }
 
+  /** Cancels the stream without waiting for the source when its base scope starts closing. */
+  function onShutdown(): void {
+    if (stopped) {
+      return
+    }
+    // Assign before aborting: abort listeners can reenter the stream.
+    shutdown = new ScopeClosedError("<read>", base.name, base.id, base.state)
+    stop(shutdown)
+  }
+
+  /**
+   * Shuts the stream down when its base scope has started closing but has not
+   * notified it yet, such as when the abort listener of another stream of the
+   * same base enters this one.
+   */
+  function shutDownIfBaseIsClosing(): void {
+    if (base.state === "closing" || base.state === "closed") {
+      onShutdown()
+    }
+  }
+
+  /** Ends a read of a stopped stream, rejecting the first one after a shutdown. */
+  function readStopped(): Promise<IteratorReturnResult<undefined>> {
+    const errors: unknown[] = []
+    reportShutdown(errors)
+    return errors.length > 0 ? release(errors) : Promise.resolve(finished)
+  }
+
   const stream: DetachedStream<T> = {
-    next: () => (stopped ? Promise.resolve(finished) : advance(() => source.next())),
+    next: () => {
+      shutDownIfBaseIsClosing()
+      return stopped ? readStopped() : advance(() => source.next())
+    },
     return: () => finish(),
-    throw: error =>
-      stopped
+    throw: error => {
+      shutDownIfBaseIsClosing()
+      return stopped
         ? Promise.reject(error)
-        : advance(() => (source.throw ? source.throw(error) : Promise.reject(error))),
+        : advance(() => (source.throw ? source.throw(error) : Promise.reject(error)))
+    },
     [Symbol.asyncIterator]: () => stream,
     [Symbol.asyncDispose]: async () => {
       await finish()
@@ -288,8 +374,10 @@ export function createDetachedScopeStream<T>(
   }
 
   // Listening starts before the source exists, because open() can abort the
-  // signal synchronously. Cleanup needs the source, so an abort seen that early
-  // only stops new reads and is replayed once open() returns.
+  // signal or close the base scope synchronously. Cleanup needs the source, so
+  // an external cancellation seen that early only stops new reads and is
+  // replayed once open() returns.
+  const stopListeningForShutdown = base.onClosing(onShutdown)
   signal?.addEventListener("abort", onAbort, { once: true })
   if (signal?.aborted) {
     onAbort()
@@ -303,7 +391,8 @@ export function createDetachedScopeStream<T>(
     void close()
     throw error
   }
-  if (stopped) {
+  // A shutdown needs no replay: the base scope disposes the stream's scopes.
+  if (stopped && !shutdown) {
     onAbort()
   }
   return stream
