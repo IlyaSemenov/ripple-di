@@ -313,6 +313,20 @@ describe("module-level API", () => {
     expect(values).toEqual([42])
   })
 
+  it("reads and closes a detached stream through its iterator methods", async () => {
+    const stream: DetachedStream<number> = createDetachedStream(async function* () {
+      yield 1
+      yield 2
+    })
+
+    expectTypeOf(stream[Symbol.asyncIterator]()).toEqualTypeOf<DetachedStream<number>>()
+    expect(stream[Symbol.asyncIterator]()).toBe(stream)
+    expectTypeOf(stream.return).returns.toEqualTypeOf<Promise<IteratorReturnResult<undefined>>>()
+    expectTypeOf(stream.throw).returns.toEqualTypeOf<Promise<IteratorResult<number, undefined>>>()
+    expect(await stream.next()).toEqual({ done: false, value: 1 })
+    expect(await stream.return()).toEqual({ done: true, value: undefined })
+  })
+
   it("exposes detached context through the module-level API", async () => {
     const result: Promise<number> = runDetached(async scope => {
       expectTypeOf(scope).toEqualTypeOf<Scope>()

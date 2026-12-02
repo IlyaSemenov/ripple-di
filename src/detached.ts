@@ -99,8 +99,19 @@ async function replayDetachedLayers<TCallbackResult>(
  *
  * Read it with `for await` or declare it with `await using`, so that its
  * scopes close when the reader leaves.
+ * The stream is its own iterator, so its methods can also be called directly.
  */
-export type DetachedStream<T> = AsyncIterable<T> & AsyncDisposable
+export interface DetachedStream<T> extends AsyncIterator<T, undefined>, AsyncDisposable {
+  /** Closes the stream and resolves after its cleanup, ignoring `value`. */
+  return(value?: unknown): Promise<IteratorReturnResult<undefined>>
+  /**
+   * While the stream is open, forwards the error to the source if it
+   * implements `throw()`, or closes the stream otherwise.
+   */
+  throw(error?: unknown): Promise<IteratorResult<T, undefined>>
+  /** Returns the stream itself. */
+  [Symbol.asyncIterator](): DetachedStream<T>
+}
 
 /** Options for `createDetachedStream`. */
 export interface DetachedStreamOptions {
@@ -134,12 +145,12 @@ export function createDetachedScopeStream<T>(
   let source: AsyncIterator<T>
   let opened = false
   let stopped = false
-  const finished: IteratorResult<T, undefined> = {
+  const finished: IteratorReturnResult<undefined> = {
     done: true,
     value: undefined,
   }
   let closing: Promise<void> | undefined
-  let finishing: Promise<IteratorResult<T, undefined>> | undefined
+  let finishing: Promise<IteratorReturnResult<undefined>> | undefined
   const pending = new Set<Promise<IteratorResult<T>>>()
 
   /** Stops new reads before notifying cancellation listeners, which may reenter the stream. */
@@ -180,7 +191,7 @@ export function createDetachedScopeStream<T>(
   }
 
   /** Releases the scopes and reports the given errors together with teardown failures. */
-  async function release(errors: unknown[]): Promise<IteratorResult<T, undefined>> {
+  async function release(errors: unknown[]): Promise<IteratorReturnResult<undefined>> {
     try {
       await close()
     } catch (error) {
@@ -224,7 +235,7 @@ export function createDetachedScopeStream<T>(
   }
 
   /** Cancels reads, waits for source finalization in its scope, then releases the scopes. */
-  function finish(reason?: unknown): Promise<IteratorResult<T, undefined>> {
+  function finish(reason?: unknown): Promise<IteratorReturnResult<undefined>> {
     if (finishing) {
       return finishing
     }
@@ -263,7 +274,7 @@ export function createDetachedScopeStream<T>(
     }
   }
 
-  const stream: AsyncIterator<T, undefined> & DetachedStream<T> = {
+  const stream: DetachedStream<T> = {
     next: () => (stopped ? Promise.resolve(finished) : advance(() => source.next())),
     return: () => finish(),
     throw: error =>
