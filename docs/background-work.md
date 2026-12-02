@@ -37,9 +37,8 @@ Detached work belongs to the application wiring: closing the installation or cal
 
 ## Read an async source
 
-The body of an async generator runs when something reads from it, not when the generator is created.
-A subscription opened inside a request therefore reads its dependencies after the request scope has closed.
-Open such a source with `createDetachedStream`, which keeps a detached context for every read until the reader is done; `runDetached` rejects a callback that returns a generator.
+Use `createDetachedStream` when an async source must keep the request's overrides for reads that happen after the request scope closes.
+The body of an async generator runs when something reads from it, not when the generator is created, so creating it inside a scope does not bind later reads to that scope.
 
 ```ts
 import { setTimeout as delay } from "node:timers/promises"
