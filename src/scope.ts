@@ -108,8 +108,21 @@ export class ScopeImpl implements ScopeContext {
   createScope(provisions: ProvisionInput = []): ScopeImpl {
     this.runtime.assertScopeManagementAllowed("Scope.createScope")
     this.assertActive("<createScope>")
-    const records = validateProvisions(this.runtime, provisionListOf(provisions))
-    return new ScopeImpl(this.runtime, this, records)
+    return this.createChild(provisions)
+  }
+
+  /**
+   * Creates a child scope without the caller's lifecycle checks.
+   *
+   * Reading provisions can run user code, so the child is created while the
+   * runtime rejects scope management, and the checks made before the call stay
+   * valid until the child exists.
+   */
+  createChild(provisions: ProvisionInput): ScopeImpl {
+    return this.runtime.readProvisions(() => {
+      const records = validateProvisions(this.runtime, provisionListOf(provisions))
+      return new ScopeImpl(this.runtime, this, records)
+    })
   }
 
   run<TCallbackResult>(callback: () => TCallbackResult): TCallbackResult {
@@ -299,10 +312,9 @@ function validateProvisions(
     seen.add(node)
   }
 
-  // Standard disposer lookup can invoke a getter that throws or claims the same
-  // provision again. Keep it inside the claim boundary so a failed lookup
-  // neither creates a scope nor consumes an owned provision, and a repeated
-  // claim is rejected.
+  // Standard disposer lookup can invoke a getter and throw. Keep it inside the
+  // claim boundary so a failed lookup neither creates a scope nor consumes an
+  // owned provision.
   return claimOwnedProvisions(provisions, () =>
     records.map(record => {
       if (record.spec.kind !== "owned-value" || record.spec.dispose !== true) {

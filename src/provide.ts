@@ -95,11 +95,10 @@ export function collectProvisions(
 }
 
 /**
- * Transfers each owned-value provision to one owner and runs `prepare` while
- * holding the claims.
+ * Transfers each owned-value provision to one owner after list validation.
  *
- * Checking the complete list before recording claims, and releasing them when
- * `prepare` throws, keeps failed scope creation atomic.
+ * Checking the complete list before recording claims keeps failed scope
+ * creation atomic.
  */
 export function claimOwnedProvisions<TPrepared>(
   provisions: readonly Provision[],
@@ -114,19 +113,13 @@ export function claimOwnedProvisions<TPrepared>(
     }
   }
 
-  // Preparation may run user code, such as a disposer getter, that claims the
-  // same provisions again, so record the claims before it runs.
+  // Preparation may inspect a user value and throw. Run it after reuse
+  // validation but before recording claims so the whole operation stays atomic.
+  const prepared = prepare()
   for (const provision of owned) {
     claimedOwnedProvisions.add(provision)
   }
-  try {
-    return prepare()
-  } catch (error) {
-    for (const provision of owned) {
-      claimedOwnedProvisions.delete(provision)
-    }
-    throw error
-  }
+  return prepared
 }
 
 /**

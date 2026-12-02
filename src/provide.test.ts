@@ -1,6 +1,5 @@
-import { describe, expect, it } from "bun:test"
+import { expect, it } from "bun:test"
 
-import { OwnedProvisionReuseError } from "./errors"
 import {
   claimOwnedProvisions,
   collectProvisions,
@@ -53,31 +52,18 @@ it("reads each element of a provision list once", async () => {
   await runtime.dispose()
 })
 
-describe("claimOwnedProvisions", () => {
-  it("rejects a claim of the same provision made during preparation", async () => {
-    const runtime = createRuntime()
-    const useValue = runtime.defineDependency<object>({ name: "value" })
-    const owned = provide(useValue, {}, { dispose: () => {} })
+it("keeps provisions claimable when preparation fails", async () => {
+  const runtime = createRuntime()
+  const useValue = runtime.defineDependency<object>({ name: "value" })
+  const owned = provide(useValue, {}, { dispose: () => {} })
 
-    expect(() =>
-      claimOwnedProvisions([owned], () => claimOwnedProvisions([owned], () => {})),
-    ).toThrow(OwnedProvisionReuseError)
-    await runtime.dispose()
-  })
-
-  it("keeps provisions claimable when preparation fails", async () => {
-    const runtime = createRuntime()
-    const useValue = runtime.defineDependency<object>({ name: "value" })
-    const owned = provide(useValue, {}, { dispose: () => {} })
-
-    expect(() =>
-      claimOwnedProvisions([owned], () => {
-        throw new Error("prepare")
-      }),
-    ).toThrow("prepare")
-    expect(claimOwnedProvisions([owned], () => "claimed")).toBe("claimed")
-    await runtime.dispose()
-  })
+  expect(() =>
+    claimOwnedProvisions([owned], () => {
+      throw new Error("prepare")
+    }),
+  ).toThrow("prepare")
+  expect(claimOwnedProvisions([owned], () => "claimed")).toBe("claimed")
+  await runtime.dispose()
 })
 
 it("collects provisions and omits false and nullish inputs", async () => {

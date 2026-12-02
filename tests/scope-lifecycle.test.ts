@@ -13,6 +13,7 @@ import {
   OwnedProvisionReuseError,
   provide,
   provideFactory,
+  ProvisionScopeOperationError,
   ScopeClosedError,
   withoutProvider,
 } from "ripple-di"
@@ -63,6 +64,34 @@ describe("scope creation", () => {
     expect(() => runtime.createScope([owned])).toThrow(OwnedProvisionReuseError)
     await owner.close()
     expect(disposed).toBe(1)
+    await runtime.dispose()
+  })
+
+  it("rejects scope management while reading provisions", async () => {
+    const runtime = createRuntime()
+    const useResource = runtime.defineDependency<object>({ name: "resource", dispose: true })
+    const parent = runtime.createScope()
+    const operations = [() => parent.close(), () => runtime.createScope(), () => runtime.dispose()]
+    let operation: (() => unknown) | undefined
+    let disposeCount = 0
+    const resource = {
+      get [Symbol.dispose]() {
+        operation?.()
+        return () => {
+          disposeCount += 1
+        }
+      },
+    }
+    const owned = provide(useResource, resource, { dispose: true })
+
+    for (const reentry of operations) {
+      operation = reentry
+      expect(() => parent.createScope(owned)).toThrow(ProvisionScopeOperationError)
+    }
+    operation = undefined
+    await parent.createScope(owned).close()
+    expect(disposeCount).toBe(1)
+    await parent.close()
     await runtime.dispose()
   })
 

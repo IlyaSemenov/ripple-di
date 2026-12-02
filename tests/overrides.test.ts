@@ -8,6 +8,7 @@ import {
   MissingProviderError,
   OwnedProvisionReuseError,
   provide,
+  ProvisionScopeOperationError,
   type Scope,
   ScopeClosedError,
 } from "ripple-di"
@@ -143,6 +144,20 @@ describe("override runner", () => {
       const call = broken.run(() => "unreachable")
 
       await expect(call).rejects.toBe(failure)
+      await runtime.dispose()
+    })
+
+    it("rejects scope management in a provision factory", async () => {
+      const runtime = createRuntime()
+      const installing = runtime.createOverrideRunner(() => {
+        runtime.install()
+        return []
+      })
+
+      const error = await installing.run(() => {}).catch((caught: unknown) => caught)
+
+      expect(error).toBeInstanceOf(ProvisionScopeOperationError)
+      expect((error as ProvisionScopeOperationError).operation).toBe("Runtime.install")
       await runtime.dispose()
     })
 
@@ -530,6 +545,25 @@ describe("value override", () => {
     await withLease({ id: "lease-1" }, () => useLease().id)
 
     expect(released).toEqual(["lease-1"])
+    await runtime.dispose()
+  })
+
+  it("rejects scope management while reading its options", async () => {
+    const runtime = createRuntime()
+    const useLease = runtime.defineDependency<string>({ name: "lease" })
+    let reentered = false
+    const withLease = runtime.createValueOverride(useLease, {
+      get dispose() {
+        if (!reentered) {
+          reentered = true
+          runtime.install()
+        }
+        return undefined
+      },
+    })
+
+    expect(() => withLease("lease-1", () => {})).toThrow(ProvisionScopeOperationError)
+    expect(await withLease("lease-2", () => useLease())).toBe("lease-2")
     await runtime.dispose()
   })
 

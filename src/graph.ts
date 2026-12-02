@@ -37,6 +37,12 @@ export interface RuntimeContext extends Runtime {
   readonly root: ScopeContext
 
   assertScopeManagementAllowed(operation: string): void
+  /**
+   * Runs `read` while scope management in this runtime is rejected, so user
+   * code that runs while provisions are read cannot change lifecycle state that
+   * the caller has already checked.
+   */
+  readProvisions<TCallbackResult>(read: () => TCallbackResult): TCallbackResult
   currentAmbientScope(): ScopeContext
   readCallable<T>(node: DependencyNode<T>): T
   getDefaultProvider<T>(node: DependencyNode<T>): BoundProvider<T> | undefined

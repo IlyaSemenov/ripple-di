@@ -23,6 +23,7 @@ import {
   CrossRuntimeDependencyError,
   DisposerContextError,
   InstallationConflictError,
+  ProvisionScopeOperationError,
   ScopeClosedError,
 } from "./errors"
 import { assertOutsideTracking, currentEvaluation, currentTracking } from "./evaluation"
@@ -227,6 +228,8 @@ export class RuntimeImpl implements RuntimeContext {
   private readonly defaults = new Map<DependencyNode<unknown>, BoundProvider<unknown>>()
   private activeInstallation: InstallationImpl | undefined
   private closingInstallation: InstallationImpl | undefined
+  // Depth of synchronous provision reads, which reject scope management.
+  private provisionReadDepth = 0
 
   constructor(options: RuntimeOptions = {}) {
     this.name = options.name ?? `runtime-${this.id}`
@@ -333,7 +336,7 @@ export class RuntimeImpl implements RuntimeContext {
 
     const installation = new InstallationImpl(
       this,
-      this.root.createScope(collectProvisions(...provisions)),
+      this.readProvisions(() => this.root.createChild(collectProvisions(...provisions))),
     )
     this.activeInstallation = installation
     return installation
@@ -435,9 +438,21 @@ export class RuntimeImpl implements RuntimeContext {
 
   assertScopeManagementAllowed(operation: string): void {
     assertOutsideTracking(this, operation)
+    if (this.provisionReadDepth > 0) {
+      throw new ProvisionScopeOperationError(this.name, operation)
+    }
     const owner = this.teardown.getStore()
     if (owner) {
       throw new DisposerContextError(operation, owner.name, owner.id)
+    }
+  }
+
+  readProvisions<TCallbackResult>(read: () => TCallbackResult): TCallbackResult {
+    this.provisionReadDepth += 1
+    try {
+      return read()
+    } finally {
+      this.provisionReadDepth -= 1
     }
   }
 

@@ -209,6 +209,23 @@ export class MemoScopeOperationError extends RippleError {
   }
 }
 
+/**
+ * Code that ran while Ripple DI read provisions, such as a `Symbol.dispose`
+ * getter of a provided value or an override runner's provision factory, tried
+ * to create, enter, or close a scope or installation of the same runtime.
+ */
+export class ProvisionScopeOperationError extends RippleError {
+  constructor(
+    readonly runtimeName: string,
+    readonly operation: string,
+  ) {
+    super(
+      `Code that runs while runtime "${runtimeName}" reads provisions cannot call ${operation}.`,
+    )
+    this.name = "ProvisionScopeOperationError"
+  }
+}
+
 /** A disposer, or work it started, used the runtime being closed. */
 export class DisposerContextError extends RippleError {
   constructor(

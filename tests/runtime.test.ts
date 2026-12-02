@@ -9,6 +9,7 @@ import {
   MissingProviderError,
   provide,
   provideFactory,
+  ProvisionScopeOperationError,
   ScopeClosedError,
   withoutProvider,
 } from "ripple-di"
@@ -239,6 +240,55 @@ describe("installation", () => {
 
     const finalInstallation = runtime.install([])
     await finalInstallation.close()
+    await runtime.dispose()
+  })
+
+  it("rejects scope management in a provided value's disposer getter", async () => {
+    const runtime = createRuntime()
+    const useResource = runtime.defineDependency<object>({ name: "resource", dispose: true })
+    let reentered = false
+    let disposeCount = 0
+    const resource = {
+      get [Symbol.dispose]() {
+        if (!reentered) {
+          reentered = true
+          runtime.install()
+        }
+        return () => {
+          disposeCount += 1
+        }
+      },
+    }
+    const owned = provide(useResource, resource, { dispose: true })
+
+    expect(() => runtime.install(owned)).toThrow(ProvisionScopeOperationError)
+    const installation = runtime.install(owned)
+    await installation.close()
+    expect(disposeCount).toBe(1)
+    await runtime.dispose()
+  })
+
+  it("rejects scope management in a provision list element getter", async () => {
+    const runtime = createRuntime()
+    const useConfig = runtime.defineDependency<string>({ name: "config" })
+    const config = provide(useConfig, "installed")
+    let reentered = false
+    const input: Provision[] = []
+    Object.defineProperty(input, 0, {
+      enumerable: true,
+      get: () => {
+        if (!reentered) {
+          reentered = true
+          runtime.createScope()
+        }
+        return config
+      },
+    })
+
+    expect(() => runtime.install(input)).toThrow(ProvisionScopeOperationError)
+    const installation = runtime.install(input)
+    expect(runtime.resolve(useConfig)).toBe("installed")
+    await installation.close()
     await runtime.dispose()
   })
 

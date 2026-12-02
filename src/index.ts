@@ -38,6 +38,7 @@ export const {
   OwnedProvisionReuseError,
   provide,
   provideFactory,
+  ProvisionScopeOperationError,
   RippleError,
   resolve,
   runDetached,
@@ -64,5 +65,6 @@ export type MemoCycleError = local.MemoCycleError
 export type MemoScopeOperationError = local.MemoScopeOperationError
 export type MissingProviderError = local.MissingProviderError
 export type OwnedProvisionReuseError = local.OwnedProvisionReuseError
+export type ProvisionScopeOperationError = local.ProvisionScopeOperationError
 export type RippleError = local.RippleError
 export type ScopeClosedError = local.ScopeClosedError
