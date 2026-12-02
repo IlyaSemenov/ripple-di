@@ -299,9 +299,10 @@ function validateProvisions(
     seen.add(node)
   }
 
-  // Standard disposer lookup can invoke a getter and throw. Keep it inside the
-  // claim boundary so a failed lookup neither creates a scope nor consumes an
-  // owned provision.
+  // Standard disposer lookup can invoke a getter that throws or claims the same
+  // provision again. Keep it inside the claim boundary so a failed lookup
+  // neither creates a scope nor consumes an owned provision, and a repeated
+  // claim is rejected.
   return claimOwnedProvisions(provisions, () =>
     records.map(record => {
       if (record.spec.kind !== "owned-value" || record.spec.dispose !== true) {

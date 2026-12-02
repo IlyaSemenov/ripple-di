@@ -67,9 +67,14 @@ export function provisionOf(provision: Provision): ProvisionRecord<unknown> {
   return record
 }
 
-/** Reads provision input as the list the rest of the library works with. */
+/**
+ * Reads provision input as the list the rest of the library works with.
+ *
+ * A list is copied so that every later check sees the same provisions, even
+ * when reading an element runs user code.
+ */
 export function provisionListOf(input: ProvisionInput): readonly Provision[] {
-  return Array.isArray(input) ? input : [input as Provision]
+  return Array.isArray(input) ? [...input] : [input as Provision]
 }
 
 /**
@@ -85,15 +90,16 @@ export function collectProvisions(
     if (input === false || input === null || input === undefined) {
       return []
     }
-    return provisionListOf(input)
+    return input
   })
 }
 
 /**
- * Transfers each owned-value provision to one owner after list validation.
+ * Transfers each owned-value provision to one owner and runs `prepare` while
+ * holding the claims.
  *
- * Checking the complete list before recording claims keeps failed scope
- * creation atomic.
+ * Checking the complete list before recording claims, and releasing them when
+ * `prepare` throws, keeps failed scope creation atomic.
  */
 export function claimOwnedProvisions<TPrepared>(
   provisions: readonly Provision[],
@@ -108,13 +114,19 @@ export function claimOwnedProvisions<TPrepared>(
     }
   }
 
-  // Preparation may inspect a user value and throw. Run it after reuse
-  // validation but before recording claims so the whole operation stays atomic.
-  const prepared = prepare()
+  // Preparation may run user code, such as a disposer getter, that claims the
+  // same provisions again, so record the claims before it runs.
   for (const provision of owned) {
     claimedOwnedProvisions.add(provision)
   }
-  return prepared
+  try {
+    return prepare()
+  } catch (error) {
+    for (const provision of owned) {
+      claimedOwnedProvisions.delete(provision)
+    }
+    throw error
+  }
 }
 
 /**
