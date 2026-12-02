@@ -32,6 +32,33 @@ Installed factories run only when their values are first requested.
 Install once during startup, before creating any scope.
 Every process and worker thread installs its own values.
 
+## Open an asynchronous resource at startup
+
+A factory cannot wait for a connection, so open the connection before `install` and hand it over to the installation:
+
+```ts
+// dependencies.ts
+export const useDb = defineDependency<Db>({
+  dispose: db => db.close(),
+})
+```
+
+```ts
+// startup.ts
+const db = await connectDb(config.databaseUrl)
+
+try {
+  install(provide(useDb, db, { dispose: true }))
+} catch (error) {
+  await db.close()
+  throw error
+}
+```
+
+With `dispose: true`, the installation owns the connection and closes it with the dependency's own `dispose` when the installation closes, such as at shutdown.
+When the dependency has no `dispose`, pass a callback instead, such as `{ dispose: db => db.close() }`; [Value Lifetime](./lifetime#hand-a-provided-value-over) explains both forms.
+If `install` throws, the installation never received the connection, so close it yourself.
+
 ## Collect the provisions of several modules
 
 A runtime has one installation, so modules do not install their own values.

@@ -68,6 +68,7 @@ Keep everything that cleanup needs inside the value itself.
 
 A factory returns its value synchronously, because Ripple DI records only the dependency calls made before the factory returns.
 An `async` factory is rejected.
+To open a resource such as a database connection once for the whole application, [open it before `install`](./application#open-an-asynchronous-resource-at-startup).
 
 To cache a promise as the value, wrap it in `asValue`:
 
