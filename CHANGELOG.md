@@ -1,5 +1,17 @@
 # ripple-di
 
+## 3.3.1
+
+### Patch Changes
+
+- c3357a8: Fix a process crash when a dependency factory or memo computation returns a promise that rejects.
+- 20a980d: Fix a detached stream disposing its dependencies while a concurrent read of a custom iterator is still running.
+- 36fa3cc: Fix TypeScript errors when calling `next()`, `return()`, or `throw()` directly on a detached stream.
+- 6d3991e: Fix the signal of an open detached stream not aborting when its installation closes or the runtime is disposed.
+- f4e3bee: Fix missed cleanup when a disposer getter of a factory-created value closes its owning scope.
+- 0789d63: Fix double disposal of a value when its `Symbol.dispose` or `Symbol.asyncDispose` getter creates another scope with the same provision.
+- 3fb38d0: Throw `ProvisionScopeOperationError` when a `Symbol.dispose` getter or a provision factory creates, closes, or installs scopes.
+
 ## 3.3.0
 
 ### Minor Changes
