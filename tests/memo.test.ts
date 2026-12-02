@@ -13,6 +13,8 @@ import {
   provide,
 } from "ripple-di"
 
+import { runScript } from "./script"
+
 describe("dependency-aware memoization", () => {
   it("reuses by dependency identity and ignores unrelated overrides", async () => {
     const runtime = createRuntime()
@@ -237,9 +239,20 @@ describe("dependency-aware memoization", () => {
     const asynchronous = memoize(function loadAsynchronously() {
       return Promise.resolve("value")
     })
+    const unmarkable = memoize(() =>
+      // A species that throws keeps the promise from being marked handled.
+      Object.defineProperty(Promise.resolve("value"), "constructor", {
+        value: {
+          get [Symbol.species](): never {
+            throw new Error("species")
+          },
+        },
+      }),
+    )
     const computation = memoize(() => "value")
 
     expect(asynchronous).toThrow(AsyncMemoError)
+    expect(unmarkable).toThrow(AsyncMemoError)
     try {
       asynchronous()
     } catch (error) {
@@ -247,6 +260,19 @@ describe("dependency-aware memoization", () => {
     }
     expect(() => Reflect.apply(computation, undefined, ["argument"])).toThrow(TypeError)
     expect(() => Reflect.apply(computation, null, [])).toThrow(TypeError)
+  })
+
+  it("handles a rejecting promise returned by a memo computation", () => {
+    const outcome = runScript(`
+      import assert from "node:assert/strict"
+      import { AsyncMemoError, memoize } from "ripple-di"
+      const load = memoize(async () => {
+        throw new Error("Connection failed")
+      })
+      assert.throws(() => load(), AsyncMemoError)
+    `)
+
+    expect(outcome).toEqual({ exitCode: 0, stderr: "" })
   })
 
   it("rejects scope management from a memo computation", async () => {

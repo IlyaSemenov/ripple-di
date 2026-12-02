@@ -1,3 +1,5 @@
+import { isPromise } from "node:util/types"
+
 import { FactoryScopeOperationError, MemoScopeOperationError } from "./errors"
 import type {
   BindingStamp,
@@ -66,6 +68,33 @@ export function assertOutsideTracking(runtime: RuntimeContext, operation: string
   if (frame?.runtime === runtime) {
     throw new FactoryScopeOperationError(frame.node.name, operation)
   }
+}
+
+/**
+ * Tells whether a factory or memo result is a native promise, which tracking
+ * cannot follow, and tries to mark such a promise handled.
+ *
+ * The caller rejects the result synchronously and drops the promise, so its
+ * later rejection would otherwise be reported as unhandled.
+ */
+export function abandonPromiseResult(value: unknown): value is Promise<unknown> {
+  if (!isPromise(value)) {
+    return false
+  }
+  try {
+    // The intrinsic method ignores a `then` that the promise or its class
+    // overrides, and handling both outcomes keeps the derived promise from
+    // reading the fulfilled value.
+    void Promise.prototype.then.call(
+      value,
+      () => {},
+      () => {},
+    )
+  } catch {
+    // A promise subclass can throw while creating the derived promise; the
+    // caller still throws its usual async-result error.
+  }
+  return true
 }
 
 /** Enters a factory on both the tracking and factory stacks. */

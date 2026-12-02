@@ -19,6 +19,7 @@ import {
 } from "ripple-di"
 
 import { createQueryBuilder, type QueryBuilder } from "./awaitable"
+import { runScript } from "./script"
 
 // Distinctive successful value for the branch that avoids the test cycle.
 const NON_CYCLIC_VALUE = 42
@@ -382,6 +383,18 @@ describe("resolution and tracking", () => {
       () => vm.runInNewContext("Promise.resolve('value')") as Promise<string>,
       { name: "foreign-realm" },
     )
+    const useUnmarkable = runtime.defineDependency(
+      () =>
+        // A species that throws keeps the promise from being marked handled.
+        Object.defineProperty(Promise.resolve("value"), "constructor", {
+          value: {
+            get [Symbol.species](): never {
+              throw new Error("species")
+            },
+          },
+        }),
+      { name: "unmarkable" },
+    )
 
     expect(() => runtime.resolve(useAsync)).toThrow(AsyncFactoryError)
     expect(() => runtime.resolve(useAsyncFunction)).toThrow(AsyncFactoryError)
@@ -389,6 +402,38 @@ describe("resolution and tracking", () => {
     // A promise from another realm fails `instanceof Promise`.
     expect(vm.runInNewContext("Promise.resolve(1)") instanceof Promise).toBe(false)
     expect(() => runtime.resolve(useForeignRealm)).toThrow(AsyncFactoryError)
+    expect(() => runtime.resolve(useUnmarkable)).toThrow(AsyncFactoryError)
+    await runtime.dispose()
+  })
+
+  it("handles a rejecting promise returned by a dependency factory", () => {
+    const outcome = runScript(`
+      import assert from "node:assert/strict"
+      import { AsyncFactoryError, createRuntime } from "ripple-di"
+      const runtime = createRuntime()
+      const useDb = runtime.defineDependency(async () => {
+        throw new Error("Connection failed")
+      })
+      assert.throws(() => runtime.resolve(useDb), AsyncFactoryError)
+    `)
+
+    expect(outcome).toEqual({ exitCode: 0, stderr: "" })
+  })
+
+  it("does not read then again from a factory promise's fulfillment value", async () => {
+    const runtime = createRuntime()
+    let thenReads = 0
+    const result = {
+      get then() {
+        thenReads += 1
+        return undefined
+      },
+    }
+    const usePromise = runtime.defineDependency(() => Promise.resolve(result), { name: "promise" })
+
+    expect(() => runtime.resolve(usePromise)).toThrow(AsyncFactoryError)
+    await Promise.resolve()
+    expect(thenReads).toBe(1)
     await runtime.dispose()
   })
 

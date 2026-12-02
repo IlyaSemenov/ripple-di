@@ -100,6 +100,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
 ## Contracts
 
 - Factories are synchronous and a factory that returns an unmarked native promise is rejected.
+  Mark a rejected factory or memo promise handled, so its own failure is not reported as an unhandled rejection, and report the Ripple error even when marking fails.
   Do not replace promise detection with a structural `then` check.
   Keep the options-only overload of `defineDependency` before its factory-first overload so TypeScript reports invalid values against `() => T`.
   A factory passed as the first argument is the only way to define a built-in fallback; do not add `default`, `value`, or `initial` options.
@@ -201,6 +202,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
 - `tests/model-based.test.ts` compares generated graphs with a deterministic reference resolver.
 - `tests/shared-copies.test.ts` builds physical package copies and runs the `tests/shared-copies/` scenarios in separate Bun and Node processes, including bundled copies and cross-copy types.
 - `tests/awaitable.ts` provides the shared awaitable test double and holds no tests.
+- `tests/script.ts` runs a script in a separate Bun process, where unhandled rejections fail the process, and holds no tests.
 - `tests/smoke.mjs` exercises the built package through its public entry points on other runtimes, so it uses `node:assert` instead of `bun:test` and stays inside the language and library level supported by the oldest claimed Node version.
   It writes a temporary package copy, so Deno runs it with environment, read, and write permissions.
 

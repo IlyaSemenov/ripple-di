@@ -1,5 +1,3 @@
-import { isPromise } from "node:util/types"
-
 import { cleanupOf, nodeOf } from "./dependency"
 import {
   AsyncFactoryError,
@@ -14,6 +12,7 @@ import {
 } from "./errors"
 import type { EvaluationFrame, TrackingFrame } from "./evaluation"
 import {
+  abandonPromiseResult,
   currentTracking,
   cycleStart,
   framesFrom,
@@ -280,7 +279,7 @@ function runFactory<T>(node: DependencyNode<T>, factory: () => FactoryResult<T>)
     if (marked) {
       return marked.value as T
     }
-    if (isPromise(produced)) {
+    if (abandonPromiseResult(produced)) {
       throw new AsyncFactoryError(node.name, resolutionPath())
     }
     return produced as T

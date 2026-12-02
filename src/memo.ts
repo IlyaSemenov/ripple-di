@@ -1,7 +1,6 @@
-import { isPromise } from "node:util/types"
-
 import { AsyncMemoError, MemoCycleError } from "./errors"
 import {
+  abandonPromiseResult,
   currentTracking,
   memoCyclePath,
   type MemoTrackingFrame,
@@ -84,7 +83,7 @@ function createMemoized<TReceiver extends object | undefined, TResult>(
     let value: TResult
     try {
       value = Reflect.apply(computation, this, [])
-      if (isPromise(value)) {
+      if (abandonPromiseResult(value)) {
         throw new AsyncMemoError(name)
       }
     } finally {
