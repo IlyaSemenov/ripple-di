@@ -3,8 +3,8 @@ layout: home
 
 hero:
   name: Ripple DI
-  text: Scoped dependency injection for TypeScript
-  tagline: Override a dependency for one request, test, or job. The values derived from it are rebuilt, everything else is reused, and temporary resources are cleaned up afterward.
+  text: Next-generation DI for&nbsp;TypeScript
+  tagline: Override one dependency.<br>Rebuild only what depends on&nbsp;it.
   actions:
     - theme: brand
       text: Get Started
@@ -17,7 +17,7 @@ features:
   - title: Plain function calls
     details: Application code imports a dependency and calls it. No decorators, reflection metadata, string tokens, or container object.
   - title: Transitive overrides
-    details: Override one input, and only the values derived from it are rebuilt for that scope.
+    details: An override reaches every value built from it, however indirectly, and unrelated values keep their instances.
   - title: Async scopes
     details: Overrides follow a callback across await and stay isolated between concurrent requests.
   - title: Automatic cleanup
