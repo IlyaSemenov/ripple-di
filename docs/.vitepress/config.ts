@@ -11,6 +11,7 @@ export default defineConfig({
     nav: [{ text: "Docs", link: "/getting-started" }],
     sidebar: [
       { text: "Getting Started", link: "/getting-started" },
+      { text: "Design Trade-offs", link: "/trade-offs" },
       { text: "Dependencies", link: "/dependencies" },
       { text: "Overrides", link: "/overrides" },
       { text: "Value Lifetime", link: "/lifetime" },
