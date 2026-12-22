@@ -166,7 +166,7 @@ function isReusable<T>(
   if (
     cell.state !== "ready" ||
     !cell.reusable ||
-    (cell.owner.state !== "active" && cell.owner.state !== "retiring") ||
+    !canOwnValues(cell.owner) ||
     cell.providerStamp.identity !== provider.stamp.identity
   ) {
     return false
@@ -207,8 +207,9 @@ function materialize<T>(
   // While an ancestor closes its children one by one, a child still active can
   // ask for a value that the closing ancestor could own. Reject it before the
   // factory runs, because nothing would clean up such a value.
+  // The factory's reads are checked the same way in recordDependency().
   const { home } = provider.stamp
-  if (home.state !== "active" && home.state !== "retiring") {
+  if (!canOwnValues(home)) {
     throw new ScopeClosedError(node.name, home.name, home.id, home.state)
   }
 
@@ -304,12 +305,22 @@ function runFactory<T>(node: DependencyNode<T>, factory: () => FactoryResult<T>)
  *
  * A frame reads through one scope whose caches are never invalidated, so a
  * second identity for the same dependency means the graph is corrupted.
+ *
+ * Rejects a factory's read of a value provided by a closing scope: that scope
+ * could own the factory's result, and nothing would clean the result up.
  */
 function recordDependency<T>(
   frame: TrackingFrame,
   node: DependencyNode<T>,
   resolved: ResolutionRef<T>,
 ): void {
+  const { home } = resolved.stamp
+  if (frame.kind === "factory" && !canOwnValues(home)) {
+    // A factory that catches this error gets a result owned by its own scope.
+    frame.hasFailedDependencyRead = true
+    throw new ScopeClosedError(node.name, home.name, home.id, home.state)
+  }
+
   const unknownNode = asUnknownNode(node)
   const previous = frame.dependencies.get(unknownNode)
   if (previous && previous.stamp.identity !== resolved.stamp.identity) {
@@ -432,12 +443,14 @@ function assertUsableRef<T>(resolved: ResolutionRef<T>, node: DependencyNode<T>)
     return
   }
   const cell = resolved as Cell<T>
-  if (
-    cell.state !== "ready" ||
-    (cell.owner.state !== "active" && cell.owner.state !== "retiring")
-  ) {
+  if (cell.state !== "ready" || !canOwnValues(cell.owner)) {
     throw new ScopeClosedError(node.name, cell.owner.name, cell.owner.id, cell.owner.state)
   }
+}
+
+/** Tells whether a scope still accepts new values, which it cleans up when it closes. */
+function canOwnValues(scope: ScopeContext): boolean {
+  return scope.state === "active" || scope.state === "retiring"
 }
 
 function deepestScope(scopes: readonly ScopeContext[]): ScopeContext {

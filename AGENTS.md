@@ -139,10 +139,11 @@ Factory-created values are reused whenever their provider and recorded dependenc
   Installed providers use the same immutable bindings, dependency tracking, ownership, and disposal rules as scoped overrides.
   `Runtime.dispose()` force-closes its complete scope tree.
   `retire()` waits for live descendants, while `close()` force-closes the subtree.
+- While a scope closes, its descendants that have not started closing stay usable.
+  Reject a factory whose provider belongs to a closing scope before running it, and reject the factory's read of a value provided by a closing scope.
 - `Runtime.reset()` closes the root exactly as `dispose()` does, and only after that close settles replaces the root and drops the default providers bound to it.
   Never open the new root earlier: a live scope of the old root would resolve default providers of the new one.
   Until then the root rejects reads, scope creation, and installation with `ScopeClosedError`, while a descendant that has not started closing keeps serving its own values, as during `dispose()`.
-  Reject a factory whose provider belongs to a closing scope before running it.
   A failed cleanup rejects the reset but still reopens the runtime.
   Concurrent and reentrant resets share one promise, which settles together with the reopening, `dispose()` during a reset keeps the runtime closed, and `reset()` after `dispose()` throws `ScopeClosedError`.
 - A detached context reproduces every immutable binding layer between the current ambient scope and the runtime base without copying caches.

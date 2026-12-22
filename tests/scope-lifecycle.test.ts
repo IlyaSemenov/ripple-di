@@ -9,6 +9,7 @@ import {
   DuplicateProviderError,
   FactoryError,
   LeakedChildScopeError,
+  memoize,
   MissingProviderError,
   OwnedProvisionReuseError,
   provide,
@@ -2310,6 +2311,101 @@ describe("retire and close", () => {
       await closing
       await runtime.dispose()
     }
+  })
+
+  describe("factories in a child still active while its ancestor closes", () => {
+    /** Starts closing a scope that provides `config` and keeps its other child `reader` active. */
+    function startClosing() {
+      const runtime = createRuntime()
+      const useConfig = runtime.defineDependency<string>({ name: "config" })
+      const useBlocker = runtime.defineDependency<object>()
+      const cleanup = Promise.withResolvers<void>()
+      const events: string[] = []
+      const owner = runtime.createScope(provide(useConfig, "owner"))
+      // Children close in creation order, so this one holds back the reader.
+      owner.createScope(provide(useBlocker, {}, { dispose: () => cleanup.promise }))
+      const reader = owner.createScope()
+      const closing = owner.close()
+      return {
+        runtime,
+        useConfig,
+        events,
+        reader,
+        openResource: () => {
+          events.push("opened")
+          return {}
+        },
+        dispose: () => {
+          events.push("closed")
+        },
+        finish: async () => {
+          cleanup.resolve()
+          await closing
+          await runtime.dispose()
+        },
+      }
+    }
+
+    it("rejects a factory that reads a value of the closing ancestor", async () => {
+      const { runtime, useConfig, events, reader, openResource, dispose, finish } = startClosing()
+      const useResource = runtime.defineDependency(
+        () => {
+          useConfig()
+          return openResource()
+        },
+        { dispose },
+      )
+
+      expect(() => reader.resolve(useResource)).toThrow(ScopeClosedError)
+      await finish()
+      expect(events).toEqual([])
+    })
+
+    it("rejects a factory that reads such a value through a memo", async () => {
+      const { runtime, useConfig, events, reader, openResource, dispose, finish } = startClosing()
+      const readConfig = memoize(() => useConfig())
+      const useResource = runtime.defineDependency(
+        () => {
+          readConfig()
+          return openResource()
+        },
+        { dispose },
+      )
+      // Leaves a cached result, which the factory then reuses.
+      expect(reader.run(() => readConfig())).toBe("owner")
+
+      expect(() => reader.resolve(useResource)).toThrow(ScopeClosedError)
+      await finish()
+      expect(events).toEqual([])
+    })
+
+    it("cleans up the value of a factory that handles the rejection", async () => {
+      const { runtime, useConfig, events, reader, openResource, dispose, finish } = startClosing()
+      const useResource = runtime.defineDependency(
+        () => {
+          try {
+            useConfig()
+          } catch (error) {
+            expect(error).toBeInstanceOf(ScopeClosedError)
+          }
+          return openResource()
+        },
+        { dispose },
+      )
+
+      reader.resolve(useResource)
+      await finish()
+      expect(events).toEqual(["opened", "closed"])
+    })
+
+    it("cleans up a value built without the closing ancestor", async () => {
+      const { runtime, events, reader, openResource, dispose, finish } = startClosing()
+      const useResource = runtime.defineDependency(openResource, { dispose })
+
+      reader.resolve(useResource)
+      await finish()
+      expect(events).toEqual(["opened", "closed"])
+    })
   })
 
   it("returns one lifecycle promise and escalates retire to force close", async () => {
