@@ -1100,6 +1100,26 @@ describe("promotion", () => {
     expect(disposed).toBe(1)
     await runtime.dispose()
   })
+
+  it("runs a factory provided by a retiring ancestor for its live child", async () => {
+    const runtime = createRuntime()
+    let disposed = 0
+    const useValue = runtime.defineDependency<object>({
+      dispose: () => {
+        disposed += 1
+      },
+    })
+    const value = {}
+    const parent = runtime.createScope(provideFactory(useValue, () => value))
+    const child = parent.createScope()
+    const retirement = parent.retire()
+
+    expect(child.resolve(useValue)).toBe(value)
+    await child.close()
+    await retirement
+    expect(disposed).toBe(1)
+    await runtime.dispose()
+  })
 })
 
 function deepestCauseMessage(error: unknown): string {

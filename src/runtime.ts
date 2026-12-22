@@ -179,9 +179,9 @@ export interface Runtime extends AsyncDisposable {
    * `AbortError` ends the stream normally.
    * After external cancellation, await `return()` or `Symbol.asyncDispose` to
    * wait for cleanup and see its errors.
-   * Closing the installation or disposing the runtime aborts that signal and
-   * closes the scopes without closing the source, so a generator paused at
-   * `yield` does not run its `finally` blocks.
+   * Closing the installation, or disposing or resetting the runtime, aborts
+   * that signal and closes the scopes without closing the source, so a
+   * generator paused at `yield` does not run its `finally` blocks.
    * The first read that would otherwise end the stream normally rejects with
    * `ScopeClosedError` instead, or with an `AggregateError` containing it if
    * cleanup also fails.
@@ -219,6 +219,20 @@ export interface Runtime extends AsyncDisposable {
    * The runtime cannot be used afterward.
    */
   dispose(): Promise<void>
+
+  /**
+   * Closes the installation and every scope, and cleans up every value the
+   * runtime owns, as `dispose` does, but leaves the runtime ready for use.
+   *
+   * Call it before running startup code again in the same process, such as
+   * after a development server reloads the application.
+   * Installed values are removed, so call `install` again afterward.
+   * Wait for the returned promise before using the runtime again.
+   * If a cleanup fails, the promise rejects and the runtime is still ready for
+   * use.
+   * `dispose` is final: a reset does not reopen a disposed runtime.
+   */
+  reset(): Promise<void>
 }
 
 let nextRuntimeId = 1
@@ -229,11 +243,14 @@ export class RuntimeImpl implements RuntimeContext {
   readonly name: string
   readonly ambient = new AsyncLocalStorage<ScopeContext>()
   readonly teardown = new AsyncLocalStorage<ScopeContext>()
-  readonly root: ScopeImpl
+  /** Replaced only by `reset`, after the previous root has closed completely. */
+  root: ScopeImpl
 
   private readonly defaults = new Map<DependencyNode<unknown>, BoundProvider<unknown>>()
   private activeInstallation: InstallationImpl | undefined
   private closingInstallation: InstallationImpl | undefined
+  private pendingReset: Promise<void> | undefined
+  private disposed = false
   // Depth of synchronous provision reads, which reject scope management.
   private provisionReadDepth = 0
 
@@ -412,9 +429,31 @@ export class RuntimeImpl implements RuntimeContext {
 
   dispose(): Promise<void> {
     this.assertScopeManagementAllowed("Runtime.dispose")
-    // Detach first: the installation scope then closes as an ordinary child.
-    this.activeInstallation = undefined
-    return this.root.close()
+    this.disposed = true
+    return this.closeRoot()
+  }
+
+  reset(): Promise<void> {
+    this.assertScopeManagementAllowed("Runtime.reset")
+    if (this.disposed) {
+      throw new ScopeClosedError("Runtime.reset", this.root.name, this.root.id, this.root.state)
+    }
+    // Close before checking for a pending reset: closing notifies abort
+    // listeners synchronously, and one of them can call reset() itself.
+    const closed = this.closeRoot()
+    // Return the derived chain so an ignored failed reset remains an unhandled
+    // rejection. Unlike `finally`, `then` settles it together with the reopening,
+    // so the new root becomes available when the promise settles.
+    this.pendingReset ??= closed.then(
+      () => {
+        this.finishReset()
+      },
+      (error: unknown) => {
+        this.finishReset()
+        throw error
+      },
+    )
+    return this.pendingReset
   }
 
   [Symbol.asyncDispose](): Promise<void> {
@@ -526,6 +565,33 @@ export class RuntimeImpl implements RuntimeContext {
   /** Default parent for new context: the active installation, or the root. */
   private baseScope(): ScopeImpl {
     return this.activeInstallation?.scope ?? this.root
+  }
+
+  private closeRoot(): Promise<void> {
+    // Detach first: the installation scope then closes as an ordinary child.
+    this.activeInstallation = undefined
+    return this.root.close()
+  }
+
+  private finishReset(): void {
+    this.pendingReset = undefined
+    // A dispose() called during the reset keeps the runtime closed.
+    if (!this.disposed) {
+      this.reopenRoot()
+    }
+  }
+
+  /**
+   * Replaces a closed root with an empty one.
+   *
+   * Call it only after the old root has closed: its descendants can no longer
+   * resolve anything, so no scope sees default providers of another root.
+   */
+  private reopenRoot(): void {
+    this.root = new ScopeImpl(this, undefined, [])
+    // Default providers belong to the root they were created for. Dropping them
+    // also releases the dependencies of code that is no longer loaded.
+    this.defaults.clear()
   }
 
   private finishClosingInstallation(installation: InstallationImpl): void {

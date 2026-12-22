@@ -19,6 +19,7 @@ export {
   dispose,
   inspectDependency,
   install,
+  reset,
   resolve,
   runDetached,
   withOverrides,

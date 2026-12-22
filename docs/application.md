@@ -113,6 +113,49 @@ The runtime cannot be used afterward, so do not call `dispose()` between tests; 
 
 Values created inside `withOverrides` do not wait for shutdown; they are cleaned up when their callback finishes.
 
+## Support hot reload
+
+Begin your startup code with `reset()`, so that every hot reload cleans up after the previous one:
+
+```ts
+// startup.ts
+import { install, reset } from "ripple-di"
+
+await reset()
+install(getProvisions())
+```
+
+Put this code where your development server runs it again after a change, such as in the startup hook of your framework or in the server entry with Vite.
+In the modules it imports, call dependencies inside functions, not at the top level.
+
+### Restart a background worker
+
+Define the worker as a dependency and stop it in `dispose`, as in this example with [kern-jobs](https://ilyasemenov.github.io/kern-jobs/):
+
+```ts
+// worker.ts
+import { postgresJsDriver } from "kern-jobs/drivers/postgres-js"
+import { startWorker } from "kern-jobs/worker"
+
+export const useWorker = defineDependency(
+  () => startWorker(postgresJsDriver(useSql()), { manifest }),
+  { dispose: worker => worker.stop() },
+)
+```
+
+If its jobs use other application-wide dependencies with `dispose`, call them in this factory too.
+
+Start it after `install`:
+
+```ts
+// startup.ts
+await reset()
+install(getProvisions())
+useWorker()
+```
+
+To let running jobs finish, stop the worker before `reset()`.
+
 ## Replace the installation
 
 Close the installation before installing a replacement:

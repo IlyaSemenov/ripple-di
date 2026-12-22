@@ -24,6 +24,7 @@ import {
   memoize,
   MissingProviderError,
   provide,
+  reset,
   resolve,
   runDetached,
   ScopeClosedError,
@@ -263,6 +264,26 @@ async function checkWithoutProvider() {
   assert.equal(useDb().url, "production")
 }
 
+async function checkReset() {
+  const previousDb = useDb()
+  const pendingReset = reset()
+  assert.throws(() => useDb(), ScopeClosedError)
+  // The promise settles together with the reopening, so once a read succeeds
+  // it wins against a promise that is already resolved.
+  let db
+  for (let attempt = 0; attempt < 1_000 && !db; attempt += 1) {
+    await Promise.resolve()
+    try {
+      db = useDb()
+    } catch (error) {
+      assert.ok(error instanceof ScopeClosedError)
+    }
+  }
+  assert.ok(db, "the runtime did not reopen")
+  assert.equal(await Promise.race([pendingReset, Promise.resolve("pending")]), undefined)
+  assert.notEqual(db, previousDb)
+}
+
 async function checkShutdown() {
   await dispose()
   assert.throws(() => useDb(), ScopeClosedError)
@@ -311,6 +332,7 @@ await checkMultipleRuntimes()
 await checkDetached()
 await checkWithoutProvider()
 await checkSharedCopies()
+await checkReset()
 await checkShutdown()
 
 const runtimeName = globalThis.Bun

@@ -204,6 +204,14 @@ function materialize<T>(
     throw new DependencyCycleError([...path, node.name])
   }
 
+  // While an ancestor closes its children one by one, a child still active can
+  // ask for a value that the closing ancestor could own. Reject it before the
+  // factory runs, because nothing would clean up such a value.
+  const { home } = provider.stamp
+  if (home.state !== "active" && home.state !== "retiring") {
+    throw new ScopeClosedError(node.name, home.name, home.id, home.state)
+  }
+
   const frame: EvaluationFrame = {
     kind: "factory",
     name: node.name,

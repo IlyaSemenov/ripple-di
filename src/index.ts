@@ -40,6 +40,7 @@ export const {
   provideFactory,
   ProvisionScopeOperationError,
   RippleError,
+  reset,
   resolve,
   runDetached,
   ScopeClosedError,

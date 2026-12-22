@@ -2,7 +2,7 @@
 
 Ripple DI cleans up a value it created when the scope that owns the value closes.
 A value belongs to the innermost scope that provided either its factory or one of the dependencies the factory called.
-When all of them come from the application, the value belongs to the application and lives until [shutdown](./application#shut-down).
+When all of them come from the application, the value belongs to the application and lives until [shutdown](./application#shut-down) or [`reset()`](./application#support-hot-reload).
 
 ## Give each operation its own value
 
@@ -32,7 +32,7 @@ const useTransaction = defineDependency(() => useDb().transaction(), {
 ```
 
 `useDb` belongs to the application, so the transaction built from it belongs to the application too.
-Every request reads the same transaction, and it is rolled back at shutdown rather than when the request ends.
+Every request reads the same transaction, and it is not rolled back when the request ends.
 
 A value does become scope-local when its factory calls a dependency that the scope provides, such as a request context, a tenant, or a fixed clock.
 It is then built again in that scope and cleaned up with it.

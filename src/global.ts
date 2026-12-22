@@ -152,9 +152,9 @@ export function runDetached<TCallbackResult>(
  * `AbortError` ends the stream normally.
  * After external cancellation, await `return()` or `Symbol.asyncDispose` to
  * wait for cleanup and see its errors.
- * Closing the installation or disposing the runtime aborts that signal and
- * closes the scopes without closing the source, so a generator paused at
- * `yield` does not run its `finally` blocks.
+ * Closing the installation, or disposing or resetting the runtime, aborts
+ * that signal and closes the scopes without closing the source, so a
+ * generator paused at `yield` does not run its `finally` blocks.
  * The first read that would otherwise end the stream normally rejects with
  * `ScopeClosedError` instead, or with an `AggregateError` containing it if
  * cleanup also fails.
@@ -200,4 +200,21 @@ export function createValueOverride<T>(
  */
 export function dispose(): Promise<void> {
   return globalRuntime.dispose()
+}
+
+/**
+ * Closes the installation and every scope, and cleans up every value the
+ * built-in runtime owns, as `dispose` does, but leaves the runtime ready for
+ * use.
+ *
+ * Call it before running startup code again in the same process, such as after
+ * a development server reloads the application.
+ * Installed values are removed, so call `install` again afterward.
+ * Wait for the returned promise before using the runtime again.
+ * If a cleanup fails, the promise rejects and the runtime is still ready for
+ * use.
+ * `dispose` is final: a reset does not reopen a disposed runtime.
+ */
+export function reset(): Promise<void> {
+  return globalRuntime.reset()
 }

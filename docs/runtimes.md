@@ -43,6 +43,7 @@ A runtime has the same methods as the module-level API:
 - `createValueOverride`
 - `createOverrideRunner`
 - `dispose`
+- `reset`
 
 `runtime.resolve(useDb)` returns the same value as `useDb()`.
 

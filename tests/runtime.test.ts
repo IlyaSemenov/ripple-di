@@ -4,8 +4,11 @@ import type { Dependency, Provision, Scope } from "ripple-di"
 import {
   createRuntime,
   CrossRuntimeDependencyError,
+  DisposerContextError,
   DuplicateProviderError,
+  FactoryScopeOperationError,
   InstallationConflictError,
+  memoize,
   MissingProviderError,
   provide,
   provideFactory,
@@ -451,6 +454,223 @@ describe("installation", () => {
 
     const replacement = runtime.install([])
     await replacement.close()
+    await runtime.dispose()
+  })
+})
+
+describe("reset", () => {
+  it("cleans up owned values and leaves the runtime ready for use", async () => {
+    const runtime = createRuntime()
+    const disposed: string[] = []
+    let connectionCount = 0
+    const useConfig = runtime.defineDependency<string>({ name: "config" })
+    const useConnection = runtime.defineDependency(() => `connection-${++connectionCount}`, {
+      dispose: async connection => {
+        await Promise.resolve()
+        disposed.push(connection)
+      },
+    })
+    const useService = runtime.defineDependency(() => `${useConfig()} over ${useConnection()}`, {
+      dispose: service => {
+        disposed.push(service)
+      },
+    })
+    const readConnection = memoize(() => useConnection())
+
+    const previous = runtime.install(provide(useConfig, "old"))
+    expect(useService()).toBe("old over connection-1")
+    expect(readConnection()).toBe("connection-1")
+
+    await runtime.reset()
+    expect(disposed).toEqual(["old over connection-1", "connection-1"])
+    expect(() => useConfig()).toThrow(MissingProviderError)
+
+    runtime.install(provide(useConfig, "new"))
+    await previous.close()
+    expect(useService()).toBe("new over connection-2")
+    expect(readConnection()).toBe("connection-2")
+
+    await runtime.dispose()
+    expect(disposed.slice(2)).toEqual(["new over connection-2", "connection-2"])
+  })
+
+  it("stops a worker before the dependencies its factory called", async () => {
+    const runtime = createRuntime()
+    const events: string[] = []
+    const useDb = runtime.defineDependency(() => ({}), {
+      dispose: () => {
+        events.push("db closed")
+      },
+    })
+    const useWorker = runtime.defineDependency(() => ({ db: useDb() }), {
+      dispose: async () => {
+        await Promise.resolve()
+        events.push("worker stopped")
+      },
+    })
+    runtime.install()
+    useWorker()
+
+    await runtime.reset()
+    expect(events).toEqual(["worker stopped", "db closed"])
+    await runtime.dispose()
+  })
+
+  it("rejects root access during cleanup and keeps earlier scopes closed", async () => {
+    const runtime = createRuntime()
+    const cleanup = Promise.withResolvers<void>()
+    const useSlow = runtime.defineDependency(() => ({}), { dispose: () => cleanup.promise })
+    let creationCount = 0
+    const useOther = runtime.defineDependency(() => {
+      creationCount += 1
+      return "other"
+    })
+    const slowScope = runtime.createScope(provideFactory(useSlow, () => ({})))
+    slowScope.resolve(useSlow)
+    // Closed only after slowScope, so it is still active while that one closes.
+    const liveScope = runtime.createScope()
+
+    const reset = runtime.reset()
+    expect(() => useOther()).toThrow(ScopeClosedError)
+    expect(() => liveScope.resolve(useOther)).toThrow(ScopeClosedError)
+    // A value created now would have no owner to clean it up.
+    expect(creationCount).toBe(0)
+    expect(() => runtime.createScope()).toThrow(ScopeClosedError)
+    expect(() => runtime.install()).toThrow(ScopeClosedError)
+    cleanup.resolve()
+    await reset
+
+    expect(useOther()).toBe("other")
+    expect(() => liveScope.resolve(useOther)).toThrow(ScopeClosedError)
+    await runtime.dispose()
+  })
+
+  it("shuts down detached streams", async () => {
+    const runtime = createRuntime()
+    let streamSignal!: AbortSignal
+    const stream = runtime.createDetachedStream(async function* (_scope, signal) {
+      streamSignal = signal
+      yield "open"
+      yield "unread"
+    })
+    expect(await stream.next()).toEqual({ done: false, value: "open" })
+
+    await runtime.reset()
+    expect(streamSignal.aborted).toBe(true)
+    await expect(stream.next()).rejects.toBeInstanceOf(ScopeClosedError)
+    runtime.install()
+    await runtime.dispose()
+  })
+
+  it("waits for an installation that is already closing", async () => {
+    const runtime = createRuntime()
+    const cleanup = Promise.withResolvers<void>()
+    const useValue = runtime.defineDependency<object>({ dispose: () => cleanup.promise })
+    const closing = runtime.install(provide(useValue, {}, { dispose: true })).close()
+
+    let resetSettled = false
+    const reset = runtime.reset().then(() => {
+      resetSettled = true
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(resetSettled).toBe(false)
+    cleanup.resolve()
+    await reset
+
+    runtime.install()
+    await closing
+    await runtime.dispose()
+  })
+
+  it("reports cleanup failures and leaves the runtime ready for use", async () => {
+    const runtime = createRuntime()
+    const cleanupError = new Error("cleanup failed")
+    let creationCount = 0
+    const useValue = runtime.defineDependency(() => ++creationCount, {
+      dispose: value => {
+        if (value === 1) throw cleanupError
+      },
+    })
+    useValue()
+
+    const error = await runtime.reset().then(
+      () => undefined,
+      (caught: unknown) => caught as AggregateError,
+    )
+    expect(error).toBeInstanceOf(AggregateError)
+    expect(error?.errors).toEqual([cleanupError])
+    runtime.install()
+    expect(useValue()).toBe(2)
+    await runtime.dispose()
+  })
+
+  it("shares one cleanup between concurrent calls and can be repeated", async () => {
+    const runtime = createRuntime()
+    let disposeCount = 0
+    const useValue = runtime.defineDependency(() => ({}), {
+      dispose: () => {
+        disposeCount += 1
+      },
+    })
+    useValue()
+    const reset = runtime.reset()
+    expect(runtime.reset()).toBe(reset)
+    await reset
+    expect(disposeCount).toBe(1)
+
+    useValue()
+    await runtime.reset()
+    expect(disposeCount).toBe(2)
+    await runtime.dispose()
+  })
+
+  it("shares its promise with a call made by an abort listener", async () => {
+    const runtime = createRuntime()
+    let nestedReset: Promise<void> | undefined
+    runtime.createDetachedStream((_scope, signal) => {
+      signal.addEventListener("abort", () => {
+        nestedReset = runtime.reset()
+      })
+      return (async function* () {})()
+    })
+
+    const reset = runtime.reset()
+    expect(nestedReset).toBe(reset)
+    await reset
+    runtime.install()
+    await runtime.dispose()
+  })
+
+  it("leaves a disposed runtime closed", async () => {
+    const runtime = createRuntime()
+    const useValue = runtime.defineDependency(() => "value")
+
+    const reset = runtime.reset()
+    const dispose = runtime.dispose()
+    expect(() => runtime.reset()).toThrow(ScopeClosedError)
+    await Promise.all([reset, dispose])
+    expect(() => useValue()).toThrow(ScopeClosedError)
+    expect(() => runtime.reset()).toThrow(ScopeClosedError)
+  })
+
+  it("rejects calls from factories and disposers", async () => {
+    const runtime = createRuntime()
+    let disposerError: unknown
+    const useValue = runtime.defineDependency(() => ({}), {
+      dispose: () => {
+        try {
+          void runtime.reset()
+        } catch (caught) {
+          disposerError = caught
+        }
+      },
+    })
+    const useResetting = runtime.defineDependency(() => runtime.reset())
+    useValue()
+
+    expect(() => useResetting()).toThrow(FactoryScopeOperationError)
+    await runtime.reset()
+    expect(disposerError).toBeInstanceOf(DisposerContextError)
     await runtime.dispose()
   })
 })

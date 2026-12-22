@@ -33,7 +33,8 @@ The returned promise settles after the detached scopes are cleaned up, so put ev
 runDetached(() => runBackgroundTask().finally(finalizeBackgroundTask))
 ```
 
-Detached work belongs to the application wiring: closing the installation or calling `dispose()` closes it, and unfinished detached work blocks a new `install()`.
+Detached work belongs to the application wiring: closing the installation or calling `dispose()` or `reset()` closes its scopes.
+Until then, unfinished detached work blocks a new `install()`.
 
 ## Read an async source
 
@@ -71,8 +72,8 @@ To tell external cancellation from other reasons for closing, check the external
 
 After external cancellation, await `return()` or `Symbol.asyncDispose` on the stream to wait for cleanup and see its errors.
 
-Shutdown, when the installation closes or `dispose()` is called, does not end the stream normally.
+Shutdown, when the installation closes or `dispose()` or `reset()` is called, does not end the stream normally.
 It also aborts the signal given to `open`, but closes the stream's scopes without waiting for the source.
 The source's `return()` is not called, so a generator paused at `yield` does not run its `finally` blocks.
 The first read that would otherwise end the stream normally rejects with `ScopeClosedError` instead, or with an `AggregateError` containing it if cleanup also fails.
-To let a source finish its cleanup while its dependencies are still available, await `stream[Symbol.asyncDispose]()` before closing the installation or calling `dispose()`.
+To let a source finish its cleanup while its dependencies are still available, await `stream[Symbol.asyncDispose]()` before closing the installation or calling `dispose()` or `reset()`.

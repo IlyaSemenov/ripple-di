@@ -98,20 +98,16 @@ A scope that overrides any of them gets a value of its own.
 
 ## Repeat a suite in one process
 
-Some test runners repeat suite hooks in one process without evaluating the preload again, such as Bun with `--rerun-each`.
-Because `dispose()` closes the runtime for good, a preload that installs once and calls `dispose()` in `afterAll` fails on the second run.
-Run each repetition in a separate process, or install in `beforeAll` and close that installation in `afterAll`:
+When a test runner repeats the suite in one process, such as Bun with `--rerun-each`, install in `beforeAll` and call `reset()` in `afterAll`:
 
 ```ts
-import { install, type Installation } from "ripple-di"
-
-let installation: Installation
+import { install, reset } from "ripple-di"
 
 beforeAll(() => {
-  installation = install(getTestProvisions())
+  install(getTestProvisions())
 })
 
-afterAll(() => installation.close())
+afterAll(() => reset())
 ```
 
-Build the provisions inside `beforeAll`, so that each run hands its values over to its own installation.
+Build the provisions inside `beforeAll`, not at the top level of the file.
