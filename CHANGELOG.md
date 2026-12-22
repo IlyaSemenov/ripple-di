@@ -1,5 +1,16 @@
 # ripple-di
 
+## 3.4.0
+
+### Minor Changes
+
+- d088f96: Add `reset()`, which cleans up like `dispose()` but leaves the runtime ready for use, such as for hot reload.
+
+### Patch Changes
+
+- cb73304: Fix a value never being cleaned up when it is first requested while a scope or installation it depends on is closing.
+- adc3655: Fix `scope.run` throwing "A dependency-aware memo requires an object receiver" on Node.js when its callback is a function created with `memoize`.
+
 ## 3.3.1
 
 ### Patch Changes
