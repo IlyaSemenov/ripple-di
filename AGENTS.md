@@ -233,6 +233,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
   Replay a failing seed with `MODEL_SEED_START=<seed> MODEL_SEED_COUNT=1`.
 - Run `bun types` to type-check production code and tests when public types or TypeScript configuration change.
 - Run `bun run build` for package export, declaration, publint, and arethetypeswrong validation.
+- Run `bun dedupe` after changing dependencies: the test workflow fails when `bun.lock` has duplicate versions.
 - Run `bun run docs:build` when site pages or the VitePress configuration change.
 - Run `bun run test:package` when package exports, declarations, the build configuration, code that depends on the APIs of the runtime, sharing between copies, or supported versions change; it builds the package first.
   CI repeats the runtime fixture and the Node.js preload test on the minimum Node.js version.
