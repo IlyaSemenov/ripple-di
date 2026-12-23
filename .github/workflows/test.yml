@@ -11,9 +11,8 @@ permissions:
   contents: read
 
 jobs:
-  # Every runtime that docs/getting-started.md claims support for runs the built package.
-  smoke:
-    name: Smoke test
+  test:
+    name: Test
     # A release commit only versions a commit whose CI the release has waited for.
     # A skipped job satisfies required status checks, unlike a skipped workflow.
     if: ${{ !startsWith(github.event.head_commit.message, 'Release ') }}
@@ -32,65 +31,18 @@ jobs:
       - name: Install deps
         run: bun install --frozen-lockfile
 
-      - name: Build package
-        run: bun run build
-
-      - name: Smoke test on Bun
-        run: bun tests/smoke.mjs
-
-      - name: Setup oldest supported Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 18.18.0
-
-      - name: Smoke test on Node 18.18.0
-        run: node tests/smoke.mjs
-
-      - name: Setup current Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-
-      - name: Smoke test on Node 24
-        run: node tests/smoke.mjs
-
-      - name: Setup Deno
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
-        with:
-          deno-version: v2.x
-
-      - name: Smoke test on Deno
-        run: deno run --allow-env --allow-read --allow-write tests/smoke.mjs
-
-  test:
-    name: Test
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    needs: smoke
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Setup mise
-        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          version: 2026.12.15
-
-      - name: Install deps
-        run: bun install --frozen-lockfile
-
       - name: Lint package
         run: bun run lint:check
 
-      - name: Build package
-        run: bun run build
+      - name: Build and test packed package
+        run: bun run test:package
+
+      # Repeat only the runtime and preload tests on the existing build: tsdown and TypeScript 7 do not run on this version.
+      - name: Test packed package on the minimum Node.js version
+        run: mise exec node@18.18.0 -- bun test ./tests/package/consumer.package-test.ts -t node
 
       - name: Typecheck package
         run: bun run types
-
-      - name: Check declarations with the minimum supported TypeScript version
-        run: bun run types:minimum
 
       - name: Test package
         run: bun run test

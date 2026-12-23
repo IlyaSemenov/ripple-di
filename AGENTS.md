@@ -33,7 +33,7 @@ Do not catalog files or restate information evident from their names and locatio
 - Keep focused module tests beside their source, including compile-only type tests of one module: `foo.test.ts` and `foo.type-test.ts` test `foo.ts`.
 - Test each behavior at the lowest level that can check it: a helper directly, a module that combines helpers by its own unit tests.
 - Keep subsystem, integration, and package-boundary tests, and tests of public type inference, in `tests/`.
-- Name runtime tests `*.test.ts` and compile-only type tests `*.type-test.ts`.
+- Name runtime tests `*.test.ts`, compile-only type tests `*.type-test.ts`, and the package test, which needs a build, `*.package-test.ts`.
 - Keep `src/index.ts` limited to implementation selection and public exports.
 - Export from `api.ts` every type that the inferred types of public values reference, so that the declarations of a consumer module can name them.
 - Treat `package.json` exports and supported runtimes as public contracts.
@@ -186,7 +186,7 @@ Factory-created values are reused whenever their provider and recorded dependenc
 
 - Update the affected site pages together with a change to the public API or behavior.
 - Declare the minimum runtime versions in `engines` and in the install section of `docs/getting-started.md`.
-  Declare the minimum TypeScript version in the same section, and pin the `typescript-minimum` dev dependency to a patch release of that minor version.
+  Declare the minimum TypeScript version in the same section, and pin the `typescript-5` dev dependency, named after its major version, to a patch release of that minor version.
 - Write public documentation and JSDoc text for an application developer who does not know Ripple DI internals.
 - When a change makes an existing statement false, fix that statement rather than add an explanation next to it.
 - Add JSDoc to every exported declaration and to internal helpers whose contract, inputs, output, or failure behavior is not obvious.
@@ -212,13 +212,13 @@ Factory-created values are reused whenever their provider and recorded dependenc
 - `tests/scope-lifecycle.test.ts` covers scope creation, async context, ownership, disposal, retirement, close, and leaked scopes.
 - `tests/overrides.test.ts` covers override runners, their layers, value overrides, and per-call isolation.
 - `tests/model-based.test.ts` compares the values, identity sharing, ownership, and disposal of generated graphs with a deterministic reference model.
-- `tests/shared-copies.test.ts` builds physical package copies and runs the `tests/shared-copies/` scenarios in separate Bun and Node processes, including bundled copies and cross-copy types.
 - `tests/awaitable.ts` provides the shared awaitable test double and holds no tests.
 - `tests/script.ts` runs a script in a separate Bun process, where unhandled rejections fail the process, and holds no tests.
-- `tests/smoke.mjs` exercises the built package through its public entry points on other runtimes, so it uses `node:assert` instead of `bun:test` and stays inside the language and library level supported by the oldest claimed Node version.
-  It writes a temporary package copy, so Deno runs it with environment, read, and write permissions.
-- `tests/minimum-typescript/` type-checks a consumer of the built package with the minimum supported TypeScript version, without `@types/node`.
+- `tests/package/consumer.package-test.ts` checks the packed package in a consumer project: the declarations of its modules, running on every supported runtime, and several copies of the package, installed and bundled.
+  Its fixtures import the package by name, and the ones that run are JavaScript, because the minimum Node.js version cannot run TypeScript.
 
+- Add a scenario to the package test only if it can pass on the sources and fail because of how the package is built, published, installed, resolved, or imported, or because of an API that differs between the runtimes; npm-consumer's [guide to choosing what to test](https://github.com/IlyaSemenov/npm-consumer#choosing-what-to-test) lists such scenarios.
+- Export a value of every new kind that users create with the package from `tests/package/fixtures/app.ts`, so that the package test emits its declaration.
 - Add a `describe` block where the file gives a reason for it: several APIs or behaviors in one file, or a fixture that belongs to some cases but not all.
   Name such a block after what it covers and keep its fixtures inside it.
 - Distinguish several same-kind values by role rather than by order.
@@ -229,12 +229,10 @@ Factory-created values are reused whenever their provider and recorded dependenc
 ## Checks
 
 - Run `bun test` for the directed and deterministic model-based suites.
-  The package-copy suite also needs `node` on `PATH`.
 - After a change to resolution, reuse, ownership, or disposal, run the model-based suite on more seeds, such as `MODEL_SEED_COUNT=100000 bun test tests/model-based.test.ts`.
   Replay a failing seed with `MODEL_SEED_START=<seed> MODEL_SEED_COUNT=1`.
 - Run `bun types` to type-check production code and tests when public types or TypeScript configuration change.
 - Run `bun run build` for package export, declaration, publint, and arethetypeswrong validation.
-- Run `bun types:minimum` after building the package when public types change.
 - Run `bun run docs:build` when site pages or the VitePress configuration change.
-- Run `bun smoke` after a build when the runtime surface or the claimed runtime support changes.
-  CI repeats that smoke test on Bun, Node 18.18.0, Node 24, and Deno, and a release waits for it.
+- Run `bun run test:package` when package exports, declarations, the build configuration, code that depends on the APIs of the runtime, sharing between copies, or supported versions change; it builds the package first.
+  CI repeats the runtime fixture and the Node.js preload test on the minimum Node.js version.
