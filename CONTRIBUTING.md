@@ -35,6 +35,7 @@ Run a script below with `bun run <script>`.
   - [Supported versions](contributing/conventions/supported-versions.md): how to change the supported versions of TypeScript and the runtimes.
 - Development:
   - [Benchmarks](contributing/development/benchmarks.md): how to time operations and measure memory usage, before and after changing code to make it faster or use less memory.
+  - [Publishing the documentation site](contributing/development/publishing-docs.md): when the site is published, and how to publish it between releases.
 - [Decisions](contributing/decisions.md): trade-offs between designs, to weigh before proposing another design.
 - [Backlog](backlog.md): work to do, ideas, and questions to research.
 - [Changesets](.changeset/README.md): how to describe a user-visible change for its release.
